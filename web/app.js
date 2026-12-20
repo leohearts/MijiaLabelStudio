@@ -67,6 +67,7 @@ function normalizeBlock(raw = {}) {
     qr_data: raw.qr_data ?? "https://mi.com",
     image_path: raw.image_path ?? "",
     image_name: raw.image_name ?? "",
+    image_data: raw.image_data ?? "",
     threshold: raw.threshold ?? 160,
     dither: Boolean(raw.dither),
     x_dots: raw.x_dots ?? 6,
@@ -117,6 +118,60 @@ function setPill(id, text, cls = "") {
   el.className = "pill" + (cls ? ` ${cls}` : "");
 }
 
+function dataUrlToBytes(dataUrl) {
+  const b64 = dataUrl.includes(",") ? dataUrl.split(",")[1] : dataUrl;
+  const binary = atob(b64);
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i);
+  return out;
+}
+
+function createCompactImageDataUrl(file, maxEdge = 384) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      try {
+        URL.revokeObjectURL(url);
+        let w = img.naturalWidth || img.width;
+        let h = img.naturalHeight || img.height;
+        if (w > maxEdge || h > maxEdge) {
+          const ratio = Math.min(maxEdge / w, maxEdge / h);
+          w = Math.max(1, Math.round(w * ratio));
+          h = Math.max(1, Math.round(h * ratio));
+        }
+        const off = document.createElement("canvas");
+        off.width = w;
+        off.height = h;
+        const octx = off.getContext("2d");
+        octx.drawImage(img, 0, 0, w, h);
+        resolve(off.toDataURL("image/png"));
+      } catch (err) {
+        reject(err);
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error("图片解码失败"));
+    };
+    img.src = url;
+  });
+}
+
+function hydrateBlockImages() {
+  if (!bridge) return;
+  state.text_blocks.forEach((b, idx) => {
+    if ((b.kind || "text") !== "image" || !b.image_data) return;
+    try {
+      const bytes = dataUrlToBytes(b.image_data);
+      const fname = (b.image_name || `embedded_${idx}.png`).replace(/\.[^.]+$/, ".png");
+      b.image_path = bridge.register_image(`blk_${idx}_${fname}`, bytes);
+    } catch (_) {
+      b.image_path = "";
+    }
+  });
+}
+
 function saveDraft() {
   try {
     const copy = {
@@ -124,18 +179,21 @@ function saveDraft() {
       text_blocks: state.text_blocks.map((b) => ({
         ...b,
         image_path: "",
-        image_name: "",
       })),
     };
     localStorage.setItem(DRAFT_KEY, JSON.stringify(copy));
   } catch (_) {}
 }
 
-function migrateLegacySpecToBlocks(sp) {
+function migrateLegacySpecToBlocks(sp, rawData = null) {
   const m = sp.margin_dots ?? state.margin_dots;
   const len = (sp.length_mm || state.length_mm) * 8;
   const maxW = sp.vertical ? 96 : len;
   const maxH = sp.vertical ? len : 96;
+  const legacyImageData =
+    rawData && typeof rawData.image_png === "string" && rawData.image_png
+      ? `data:image/png;base64,${rawData.image_png}`
+      : "";
   if (sp.mode === "qr") {
     const qrSize = Math.max(24, Math.min(maxW - 2 * m, maxH - 2 * m));
     const blocks = [
@@ -171,6 +229,8 @@ function migrateLegacySpecToBlocks(sp) {
     return [
       normalizeBlock({
         kind: "image",
+        image_data: legacyImageData,
+        image_name: legacyImageData ? "模板图片.png" : "",
         threshold: sp.threshold ?? 160,
         dither: Boolean(sp.dither),
         x_dots: m,
@@ -181,7 +241,19 @@ function migrateLegacySpecToBlocks(sp) {
     ];
   }
   if (Array.isArray(sp.text_blocks) && sp.text_blocks.length > 0) {
-    return sp.text_blocks.map((blk) => normalizeBlock({ ...blk, image_path: "", image_name: "" }));
+    const blockImages = rawData && typeof rawData.block_images === "object" ? rawData.block_images : null;
+    return sp.text_blocks.map((blk, idx) => {
+      let imageData = blk.image_data || "";
+      if (!imageData && blockImages && typeof blockImages[String(idx)] === "string") {
+        imageData = `data:image/png;base64,${blockImages[String(idx)]}`;
+      }
+      return normalizeBlock({
+        ...blk,
+        image_path: "",
+        image_data: imageData,
+        image_name: blk.image_name || (imageData ? `模板图片_${idx + 1}.png` : ""),
+      });
+    });
   }
   return [
     normalizeBlock({
@@ -220,13 +292,16 @@ function loadQuickTemplates() {
   quickTemplates = DEFAULT_QUICK_TEMPLATES.map((t) => JSON.parse(JSON.stringify(t)));
 }
 
-function applyTemplateSpec(sp) {
+async function applyTemplateSpec(sp, rawData = null) {
   state.length_mm = sp.length_mm || 40;
   state.margin_dots = sp.margin_dots ?? 6;
   state.vertical = Boolean(sp.vertical);
-  state.text_blocks = migrateLegacySpecToBlocks(sp);
+  state.text_blocks = migrateLegacySpecToBlocks(sp, rawData);
   state.active_block = 0;
   clampBlocks();
+  hydrateBlockImages();
+  syncUiFromState();
+  await restoreMissingLocalFonts();
   syncUiFromState();
   scheduleRender(true);
 }
@@ -235,7 +310,7 @@ function addQuickTemplate(name, spec) {
   const cleanName = (name || "").trim() || "自定义模板";
   const cleanSpec = {
     ...spec,
-    text_blocks: (spec.text_blocks || []).map((b) => ({ ...b, image_path: "", image_name: "" })),
+    text_blocks: (spec.text_blocks || []).map((b) => ({ ...b, image_path: "" })),
   };
   const existingIdx = quickTemplates.findIndex((t) => t.name === cleanName);
   const entry = {
@@ -302,12 +377,22 @@ function renderQuickTemplates() {
     exp.title = `导出模板：${tpl.name}`;
     exp.addEventListener("click", (e) => {
       e.stopPropagation();
+      const blockImages = {};
+      const blocksCopy = (tpl.spec.text_blocks || []).map((b, i) => {
+        if ((b.kind || "text") === "image" && b.image_data) {
+          blockImages[String(i)] = b.image_data.includes(",") ? b.image_data.split(",")[1] : b.image_data;
+        }
+        return { ...b, image_path: "" };
+      });
       const payload = {
         format: "mijia-label-studio",
         version: 3,
-        spec: tpl.spec,
+        spec: { ...tpl.spec, text_blocks: blocksCopy },
         gap_dots: 4,
       };
+      if (Object.keys(blockImages).length > 0) {
+        payload.block_images = blockImages;
+      }
       const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
       const a = document.createElement("a");
       a.href = URL.createObjectURL(blob);
@@ -521,7 +606,13 @@ function syncUiFromState() {
   $("blockH").value = b.height_dots;
 
   const fontSel = $("fontFamily");
-  if ([...fontSel.options].some((o) => o.value === b.font_family)) {
+  if (b.font_family) {
+    if (![...fontSel.options].some((o) => o.value === b.font_family)) {
+      const opt = document.createElement("option");
+      opt.value = b.font_family;
+      opt.textContent = b.font_family;
+      fontSel.appendChild(opt);
+    }
     fontSel.value = b.font_family;
   } else if (fontSel.options.length > 0) {
     b.font_family = fontSel.options[0].value;
@@ -927,13 +1018,15 @@ async function loadDefaultCdnFont() {
   return false;
 }
 
-async function loadLocalFontsViaApi() {
+async function loadLocalFontsViaApi(silent = false) {
   if (typeof window.queryLocalFonts !== "function") {
-    setNotice("当前浏览器不支持 Local Font Access API，请使用“上传本地字体”按钮。", true);
-    return;
+    if (!silent) {
+      setNotice("当前浏览器不支持 Local Font Access API，请使用“上传本地字体”按钮。", true);
+    }
+    return false;
   }
   try {
-    setNotice("正在请求本机字体权限…");
+    if (!silent) setNotice("正在请求本机字体权限…");
     const fonts = await window.queryLocalFonts();
     const seen = new Map();
     for (const f of fonts) {
@@ -946,21 +1039,52 @@ async function loadLocalFontsViaApi() {
     const merged = [...new Set([...existing, ...families])];
     updateFontList(merged);
     setPill("fontStatus", `已发现 ${families.length} 个本机字体`, "ready");
-    setNotice(`已读取 ${families.length} 个本机字体，可在字体下拉框中直接选择。`);
+    if (!silent) {
+      setNotice(`已读取 ${families.length} 个本机字体，可在字体下拉框中直接选择。`);
+    }
+    return true;
   } catch (err) {
-    setNotice(`读取本机字体失败：${err.message || err}`, true);
+    if (!silent) {
+      setNotice(`读取本机字体失败：${err.message || err}`, true);
+    }
+    return false;
   }
 }
 
 async function ensureFontLoaded(family) {
+  if (!bridge || !family) return false;
   const existing = JSON.parse(bridge.list_fonts());
-  if (existing.includes(family)) return;
+  if (existing.includes(family)) return true;
   if (window._localFontHandles && window._localFontHandles.has(family)) {
     const handle = window._localFontHandles.get(family);
     const blob = await handle.blob();
     const bytes = new Uint8Array(await blob.arrayBuffer());
     const safe = `${family.replace(/[^a-zA-Z0-9_\u4e00-\u9fff]/g, "_")}.ttf`;
     bridge.register_font(family, safe, bytes, false, false);
+    return true;
+  }
+  return false;
+}
+
+async function restoreMissingLocalFonts() {
+  if (!bridge) return;
+  const existing = new Set(JSON.parse(bridge.list_fonts()));
+  const missing = [
+    ...new Set(
+      state.text_blocks
+        .filter((b) => (b.kind || "text") === "text" && b.font_family && !existing.has(b.font_family))
+        .map((b) => b.font_family)
+    ),
+  ];
+  if (missing.length === 0) return;
+  if (!window._localFontHandles && typeof window.queryLocalFonts === "function") {
+    await loadLocalFontsViaApi(true);
+  }
+  if (!window._localFontHandles) return;
+  for (const fam of missing) {
+    try {
+      await ensureFontLoaded(fam);
+    } catch (_) {}
   }
 }
 
@@ -1264,6 +1388,7 @@ function bindEvents() {
         qr_data: kind === "qr" ? "https://mi.com" : "",
         image_path: "",
         image_name: "",
+        image_data: "",
         x_dots: state.vertical ? m : Math.min(old.x_dots + 12, Math.max(0, maxW - newW)),
         y_dots: state.vertical ? Math.min(old.y_dots + 12, Math.max(0, maxH - newH)) : m,
         width_dots: newW,
@@ -1306,7 +1431,11 @@ function bindEvents() {
       return;
     }
     state.text_blocks = res.text_blocks.map((blk, i) =>
-      normalizeBlock({ ...blk, image_name: state.text_blocks[i]?.image_name || "" })
+      normalizeBlock({
+        ...blk,
+        image_name: state.text_blocks[i]?.image_name || "",
+        image_data: state.text_blocks[i]?.image_data || "",
+      })
     );
     syncUiFromState();
     scheduleRender(true);
@@ -1347,19 +1476,27 @@ function bindEvents() {
   $("imageFileInput").addEventListener("change", async (e) => {
     const file = e.target.files?.[0];
     if (!file || !bridge) return;
-    const bytes = new Uint8Array(await file.arrayBuffer());
-    const b = currentBlock();
-    b.image_path = bridge.register_image(file.name, bytes);
-    b.image_name = file.name;
-    e.target.value = "";
-    syncUiFromState();
-    scheduleRender(true);
+    try {
+      const compactUrl = await createCompactImageDataUrl(file, 384);
+      const bytes = dataUrlToBytes(compactUrl);
+      const b = currentBlock();
+      b.image_data = compactUrl;
+      b.image_name = file.name;
+      b.image_path = bridge.register_image(file.name.replace(/\.[^.]+$/, ".png"), bytes);
+      syncUiFromState();
+      scheduleRender(true);
+    } catch (err) {
+      setNotice(`图片读取失败：${err.message || err}`, true);
+    } finally {
+      e.target.value = "";
+    }
   });
 
   $("btnClearImage").addEventListener("click", () => {
     const b = currentBlock();
     b.image_path = "";
     b.image_name = "";
+    b.image_data = "";
     syncUiFromState();
     scheduleRender(true);
   });
@@ -1381,7 +1518,7 @@ function bindEvents() {
     renderQuickTemplates();
   });
 
-  $("btnLocalFonts").addEventListener("click", loadLocalFontsViaApi);
+  $("btnLocalFonts").addEventListener("click", () => loadLocalFontsViaApi(false));
   $("btnUploadFont").addEventListener("click", () => $("fontFileInput").click());
   $("fontFileInput").addEventListener("change", async (e) => {
     if (!bridge) return;
@@ -1428,7 +1565,7 @@ function bindEvents() {
     try {
       const data = JSON.parse(await file.text());
       const sp = data.spec || data;
-      applyTemplateSpec(sp);
+      await applyTemplateSpec(sp, data);
       const tplName = file.name.replace(/\.(mlabel|json)$/i, "").trim() || "导入模板";
       addQuickTemplate(tplName, buildSpec());
       setNotice(`已导入并保存到快捷模板：${tplName}`);
@@ -1567,6 +1704,8 @@ await micropip.install("qrcode")
     setPill("runtimeStatus", "Pyodide 就绪", "ready");
 
     await loadDefaultCdnFont();
+    hydrateBlockImages();
+    await restoreMissingLocalFonts();
     await initRememberedDevice();
     syncUiFromState();
     doRender();
