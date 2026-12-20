@@ -759,6 +759,9 @@ class MainWindow(QMainWindow):
         bottom.addWidget(self.progress_bar)
         bottom.addStretch()
         bottom.addWidget(heading("可打印宽度 12 mm", "Hint"))
+        self.macro_button = button("⇩ 保存为机身宏", self.save_macro)
+        self.macro_button.setToolTip("将当前标签写入打印机，双击机身按键即可离线打印。")
+        bottom.addWidget(self.macro_button)
         self.print_button = button("打印标签", self.print_label, "Print")
         self.print_button.setMinimumWidth(164)
         bottom.addWidget(self.print_button)
@@ -1333,6 +1336,7 @@ class MainWindow(QMainWindow):
         self.connect_button.setEnabled(not self.busy and (connected or self.devices.currentItem() is not None))
         self.devices.setEnabled(not self.busy and not connected)
         self.print_button.setEnabled(bool(connected and self.last_result is not None and not self.busy))
+        self.macro_button.setEnabled(bool(connected and self.last_result is not None and not self.busy))
         self.export_button.setEnabled(self.last_result is not None)
         self.copies.setEnabled(not self.busy)
         self.editor_panel.setEnabled(self.busy != "print_raster")
@@ -1359,6 +1363,8 @@ class MainWindow(QMainWindow):
             self.preview._drag_index = -1
         if self.busy != "print_raster":
             self.print_button.setText("打印标签")
+        if self.busy != "download_raster":
+            self.macro_button.setText("⇩ 保存为机身宏")
 
     def _start(self, operation, *args):
         if self.busy:
@@ -1446,6 +1452,13 @@ class MainWindow(QMainWindow):
                     self._state_changed(result["status"])
             else:
                 self._notice("未获得可靠的完成确认，请检查实际出纸情况。", True)
+        elif operation == "download_raster":
+            if isinstance(result, dict) and result.get("confirmed") is True:
+                self._notice("已写入打印机机身宏，双击机身按键即可离线打印。")
+                if isinstance(result.get("status"), dict):
+                    self._state_changed(result["status"])
+            else:
+                self._notice("未收到写入确认，请双击打印机按键验证。", True)
         self._enable_controls()
 
     def _operation_error(self, operation, message):
@@ -1475,6 +1488,14 @@ class MainWindow(QMainWindow):
         if self.bridge and not self.busy and not self.poll_pending and self.last_state.get("connected"):
             self.poll_pending = True
             self.bridge.submit("get_status")
+
+    def save_macro(self):
+        self.render_preview()
+        if self.last_result is None or not self.last_state.get("connected") or self.busy:
+            return
+        self._notice("正在将标签写入打印机机身宏，请保持连接…")
+        self._start("download_raster", self.last_result.raster, self.last_result.length_dots)
+        self.macro_button.setText("正在写入…")
 
     def print_label(self):
         self.render_preview()

@@ -46,6 +46,7 @@ IV = bytes.fromhex("0001020F3CF899ABABCD25318DF446B1")
 CRC_SEED = 0x76953521
 PROTOCOL_BLE_CHUNK = 204
 PIC_CHUNK_MAX = 1800
+DOWNLOAD_CHUNK_MAX = 1792
 MAX_RX_BODY = 16384
 STATUS_TIMEOUT = 5.0
 PRINT_COMPLETE_TIMEOUT = 60.0
@@ -361,6 +362,35 @@ def _cmd_print_finalize(more_pages: bool) -> bytes:
     )
 
 
+def _cmd_download_start(raster: bytes, length_dots: int) -> bytes:
+    return _frame_command(
+        bytes.fromhex("11020119000102000400020400")
+        + struct.pack("<I", len(raster))
+        + bytes.fromhex("030000040200")
+        + struct.pack("<H", 96)
+        + bytes.fromhex("050200")
+        + struct.pack("<H", length_dots)
+    )
+
+
+def _cmd_download_data(raster: bytes) -> list[bytes]:
+    total = max(1, (len(raster) + DOWNLOAD_CHUNK_MAX - 1) // DOWNLOAD_CHUNK_MAX)
+    frames = []
+    for index in range(total):
+        chunk = raster[index * DOWNLOAD_CHUNK_MAX : (index + 1) * DOWNLOAD_CHUNK_MAX]
+        payload = (
+            bytes.fromhex("110203")
+            + struct.pack("<HHHI", len(chunk) + 8, index, len(chunk), index * DOWNLOAD_CHUNK_MAX)
+            + chunk
+        )
+        frames.append(_frame_command(payload))
+    return frames
+
+
+def _cmd_download_finalize() -> bytes:
+    return _frame_command(bytes.fromhex("1102020000"))
+
+
 @dataclass
 class _PrinterState:
     connected: bool = False
@@ -393,6 +423,8 @@ class PrinterBackend:
         self._status_event = asyncio.Event()
         self._print_future: Optional[asyncio.Future[None]] = None
         self._completion_armed = False
+        self._download_future: Optional[asyncio.Future[None]] = None
+        self._download_armed = False
         self._writes_since_pause = 0
         self._stop_requested = False
 
@@ -753,6 +785,52 @@ class PrinterBackend:
                         pass
             return {"confirmed": True, "copies": confirmed, "status": self.snapshot()}
 
+    async def download_raster(self, raster: bytes, length_dots: int) -> dict:
+        """Transfer a label raster to the printer's offline double-press macro slot."""
+        raster_bytes = self._validate_print_args(raster, length_dots, 1)
+        async with self._op_lock:
+            self._ensure_connected()
+            self._stop_requested = False
+            await self._refresh_status()
+            if self.snapshot()["printing"]:
+                raise PrinterBackendError("打印机正在执行任务；请等待完成后再写入机身宏。")
+            self._download_future = asyncio.get_running_loop().create_future()
+            self._download_armed = False
+            self._writes_since_pause = 0
+            try:
+                await self._send_logical(_cmd_download_start(raster_bytes, length_dots))
+                for frame in _cmd_download_data(raster_bytes):
+                    await self._wait_buffer()
+                    await self._send_logical(frame)
+                self._download_armed = True
+                await self._send_logical(_cmd_download_finalize())
+                try:
+                    await asyncio.wait_for(
+                        asyncio.shield(self._download_future), PRINT_COMPLETE_TIMEOUT
+                    )
+                except asyncio.TimeoutError:
+                    if self._download_future.done():
+                        self._download_future.result()
+                    else:
+                        raise
+            except asyncio.TimeoutError as exc:
+                raise PrintOutcomeUnknown("未收到机身宏保存完成通知，请双击打印机按键验证是否写入成功。") from exc
+            except PrintOutcomeUnknown:
+                raise
+            except PrinterBackendError:
+                raise
+            except Exception as exc:
+                raise PrinterBackendError(f"保存机身宏失败：{exc}") from exc
+            finally:
+                if self._download_future is not None:
+                    if not self._download_future.done():
+                        self._download_future.cancel()
+                    elif not self._download_future.cancelled():
+                        self._download_future.exception()
+                self._download_future = None
+                self._download_armed = False
+            return {"confirmed": True, "status": self.snapshot()}
+
     def _on_notify(self, _sender: Any, data: bytearray) -> None:
         payload = bytes(data)
         if self._loop is not None and self._loop.is_running():
@@ -838,6 +916,9 @@ class PrinterBackend:
                 self._fail_print(PrinterBackendError(f"打印失败：{fault}。请处理后重新发起打印。"))
             elif self._completion_armed and self._print_future is not None and not self._print_future.done():
                 self._print_future.set_result(None)
+        elif group == 0x02 and command == 0x02:
+            if self._download_armed and self._download_future is not None and not self._download_future.done():
+                self._download_future.set_result(None)
         if changed:
             self._emit_status()
             fault = self._fault_text()
@@ -865,6 +946,8 @@ class PrinterBackend:
             self._state.printing = False
             self._state.last_error = "蓝牙连接已断开。"
         self._fail_print(PrintOutcomeUnknown("打印期间蓝牙断开；当前页结果未知，请检查打印机，勿自动重试。"))
+        if self._download_future is not None and not self._download_future.done():
+            self._download_future.set_exception(PrinterBackendError("保存机身宏期间蓝牙断开，请重试。"))
         self._status_event.set()
         self._emit_status()
 

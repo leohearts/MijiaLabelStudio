@@ -375,3 +375,14 @@ async def ble_print(copies: int = 1, on_progress: Any = None) -> str:
         return json.dumps({"ok": True, "result": result}, ensure_ascii=False)
     except Exception as exc:
         return json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False)
+
+
+async def ble_save_macro() -> str:
+    if _LAST_RENDER is None:
+        return json.dumps({"ok": False, "error": "当前没有可保存的标签预览。"}, ensure_ascii=False)
+    raster, length_dots = _LAST_RENDER
+    try:
+        result = await _BACKEND.download_raster(raster, length_dots)
+        return json.dumps({"ok": True, "result": result}, ensure_ascii=False)
+    except Exception as exc:
+        return json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False)

@@ -651,6 +651,7 @@ function updateBleButtons() {
     $("btnReconnect").textContent = `重连上次设备 (${savedBleDevice.name || "MJBQDYJ1-WC"})`;
   }
   $("btnPrint").disabled = !ready || !bleConnected || bleBusy || !lastRender;
+  $("btnSaveMacro").disabled = !ready || !bleConnected || bleBusy || !lastRender;
   $("btnExportPng").disabled = !lastRender;
   $("btnSaveTpl").disabled = !ready;
   $("btnLoadTpl").disabled = !ready;
@@ -1645,6 +1646,29 @@ function bindEvents() {
     } finally {
       bleBusy = false;
       $("btnPrint").textContent = "打印标签";
+      updateBleButtons();
+    }
+  });
+
+  $("btnSaveMacro").addEventListener("click", async () => {
+    if (!bridge || !bleConnected || !lastRender) return;
+    bleBusy = true;
+    updateBleButtons();
+    $("btnSaveMacro").textContent = "正在写入机身宏…";
+    setNotice("正在将当前标签写入打印机机身宏，请保持连接…");
+    try {
+      const res = JSON.parse(await bridge.ble_save_macro());
+      if (!res.ok) {
+        setNotice(res.error || "写入机身宏失败", true);
+      } else {
+        setNotice("已写入打印机机身宏，双击机身按键即可离线打印。");
+        if (res.result?.status) handleBleState(res.result.status);
+      }
+    } catch (err) {
+      setNotice(`写入机身宏异常：${err.message || err}`, true);
+    } finally {
+      bleBusy = false;
+      $("btnSaveMacro").textContent = "⇩ 保存为机身宏（双击离线打印）";
       updateBleButtons();
     }
   });
