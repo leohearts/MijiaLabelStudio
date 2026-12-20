@@ -315,6 +315,135 @@ input[type="number"] { width: 76px; }
   gap: 10px;
 }
 
+.layer-dropdown {
+  position: relative;
+  min-width: 170px;
+  max-width: 240px;
+}
+
+.layer-trigger {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: #ffffff;
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+
+.layer-trigger:hover {
+  border-color: #bccad2;
+  background: #f9fbfc;
+}
+
+#layerTriggerText {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.layer-caret {
+  color: var(--muted);
+  font-size: 11px;
+  flex-shrink: 0;
+}
+
+.layer-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  min-width: 250px;
+  max-width: 320px;
+  background: #ffffff;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  box-shadow: 0 8px 24px rgba(20, 44, 55, 0.14);
+  z-index: 40;
+  overflow: hidden;
+}
+
+.layer-menu-head {
+  padding: 6px 10px;
+  font-size: 11px;
+  color: var(--muted);
+  background: #f6fafb;
+  border-bottom: 1px solid var(--border);
+}
+
+.layer-list {
+  max-height: 260px;
+  overflow-y: auto;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.layer-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  user-select: none;
+  background: #ffffff;
+  transition: background 0.1s;
+}
+
+.layer-item:hover {
+  background: #f2f7f9;
+}
+
+.layer-item.active {
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-weight: 600;
+}
+
+.layer-item.dragging {
+  opacity: 0.7;
+  background: #dff0ea;
+  box-shadow: 0 2px 8px rgba(18, 119, 109, 0.22);
+}
+
+.layer-handle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 22px;
+  border-radius: 4px;
+  color: #7d929c;
+  font-size: 13px;
+  letter-spacing: -1px;
+  cursor: grab;
+  touch-action: none;
+  flex-shrink: 0;
+}
+
+.layer-handle:hover {
+  background: rgba(18, 119, 109, 0.1);
+  color: var(--primary);
+}
+
+.layer-item.dragging .layer-handle {
+  cursor: grabbing;
+}
+
+.layer-label {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .tpl-list {
   display: flex;
   flex-wrap: wrap;
