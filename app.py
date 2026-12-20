@@ -896,7 +896,7 @@ class MainWindow(QMainWindow):
             self.restoring = was_restoring
 
     def select_block(self, index):
-        if self.restoring or self.busy == "print_raster" or self.tabs.currentIndex() != 0 or not 0 <= index < len(self.text_blocks):
+        if self.restoring or self.busy == "print_raster" or not 0 <= index < len(self.text_blocks):
             return
         self._sync_active_block()
         self.active_block = index
