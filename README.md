@@ -1,10 +1,12 @@
-# 小米标签打印机 /米家标签打印机 电脑端打印软件
+# 小米标签打印机 /米家标签打印机 开源打印软件
+
+
 
 **标签工坊 1.2.0** 适用于米家标签打印机 **MJBQDYJ1-WC**。用 Windows 电脑的蓝牙直接连接打印机，可以排版文字、二维码和图片，保存模板或导出 PNG。无需米家账号。此项目由第三方独立开发，与小米官方无隶属关系。
 
-[下载 Windows 11 x64 离线安装包](https://github.com/LUMEN-Commune/MijiaLabelStudio/releases/download/v1.2.0/MijiaLabelStudio-1.2.0-Setup-x64.exe) · [发行说明与校验文件](https://github.com/LUMEN-Commune/MijiaLabelStudio/releases/tag/v1.2.0) · [反馈问题](https://github.com/LUMEN-Commune/MijiaLabelStudio/issues)
+[下载 Windows 11 x64 离线安装包](https://github.com/LUMEN-Commune/MijiaLabelStudio/releases/download/v1.2.0/MijiaLabelStudio-1.2.0-Setup-x64.exe) · [在线使用](https://leohearts.github.io/MijiaLabelStudio/web/) · [发行说明与校验文件](https://github.com/LUMEN-Commune/MijiaLabelStudio/releases/tag/v1.2.0) · [反馈问题](https://github.com/LUMEN-Commune/MijiaLabelStudio/issues)
 
-![标签工坊编辑器，四个文字框按 1.5 毫米间距上对齐](docs/editor.png)
+![标签工坊编辑器网页版，竖排](https://github.com/user-attachments/assets/c6dc0527-7597-4c42-9283-6413fd43cf85)
 
 ## 安装与连接
 
