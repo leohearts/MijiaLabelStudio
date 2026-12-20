@@ -1,6 +1,49 @@
 const SERVICE_UUID = "0000fe95-0000-1000-8000-00805f9b34fb";
 const DRAFT_KEY = "mijia_label_studio_web_draft_v1";
 const LAST_DEVICE_KEY = "mijia_label_studio_web_last_device_v1";
+const TEMPLATES_KEY = "mijia_label_studio_web_templates_v1";
+
+const DEFAULT_QUICK_TEMPLATES = [
+  {
+    id: "builtin-mijia",
+    name: "米家标签",
+    spec: {
+      length_mm: 40,
+      margin_dots: 6,
+      vertical: false,
+      text_blocks: [
+        { kind: "text", text: "米家标签\n让收纳更有序", x_dots: 6, y_dots: 6, width_dots: 308, height_dots: 84, font_px: 32, bold: true, align: "center", valign: "center", autofit: true },
+      ],
+    },
+  },
+  {
+    id: "builtin-box",
+    name: "收纳盒",
+    spec: {
+      length_mm: 45,
+      margin_dots: 6,
+      vertical: false,
+      text_blocks: [
+        { kind: "text", text: "收纳箱 #01\n充电线 / 适配器", x_dots: 6, y_dots: 6, width_dots: 348, height_dots: 84, font_px: 32, bold: true, align: "center", valign: "center", autofit: true },
+      ],
+    },
+  },
+  {
+    id: "builtin-cable",
+    name: "线缆标签",
+    spec: {
+      length_mm: 35,
+      margin_dots: 6,
+      vertical: false,
+      text_blocks: [
+        { kind: "text", text: "路由器电源 12V", x_dots: 6, y_dots: 6, width_dots: 268, height_dots: 84, font_px: 32, bold: true, align: "center", valign: "center", autofit: true },
+      ],
+    },
+  },
+];
+
+let quickTemplates = [];
+let managingTemplates = false;
 
 // Compact CJK fallback fonts on jsDelivr (TTF/OTF supported by Pillow FreeType).
 const DEFAULT_FONT_URLS = [
@@ -155,6 +198,106 @@ function migrateLegacySpecToBlocks(sp) {
       autofit: sp.autofit ?? true,
     }),
   ];
+}
+
+function saveQuickTemplates() {
+  try {
+    localStorage.setItem(TEMPLATES_KEY, JSON.stringify(quickTemplates));
+  } catch (_) {}
+}
+
+function loadQuickTemplates() {
+  try {
+    const raw = localStorage.getItem(TEMPLATES_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        quickTemplates = parsed;
+        return;
+      }
+    }
+  } catch (_) {}
+  quickTemplates = DEFAULT_QUICK_TEMPLATES.map((t) => JSON.parse(JSON.stringify(t)));
+}
+
+function applyTemplateSpec(sp) {
+  state.length_mm = sp.length_mm || 40;
+  state.margin_dots = sp.margin_dots ?? 6;
+  state.vertical = Boolean(sp.vertical);
+  state.text_blocks = migrateLegacySpecToBlocks(sp);
+  state.active_block = 0;
+  clampBlocks();
+  syncUiFromState();
+  scheduleRender(true);
+}
+
+function addQuickTemplate(name, spec) {
+  const cleanName = (name || "").trim() || "自定义模板";
+  const cleanSpec = {
+    ...spec,
+    text_blocks: (spec.text_blocks || []).map((b) => ({ ...b, image_path: "", image_name: "" })),
+  };
+  const existingIdx = quickTemplates.findIndex((t) => t.name === cleanName);
+  const entry = {
+    id: `tpl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    name: cleanName,
+    spec: cleanSpec,
+  };
+  if (existingIdx >= 0) {
+    quickTemplates[existingIdx] = entry;
+  } else {
+    quickTemplates.push(entry);
+  }
+  saveQuickTemplates();
+  renderQuickTemplates();
+}
+
+function renderQuickTemplates() {
+  const container = $("quickTemplates");
+  const manageBtn = $("btnManageTemplates");
+  if (!container || !manageBtn) return;
+  container.classList.toggle("managing", managingTemplates);
+  manageBtn.textContent = managingTemplates ? "完成" : "管理";
+  manageBtn.classList.toggle("active", managingTemplates);
+
+  container.innerHTML = "";
+  if (quickTemplates.length === 0) {
+    const empty = document.createElement("span");
+    empty.className = "hint";
+    empty.textContent = "暂无快捷模板，可点击“保存模板”添加。";
+    container.appendChild(empty);
+    return;
+  }
+
+  quickTemplates.forEach((tpl, idx) => {
+    const wrap = document.createElement("div");
+    wrap.className = "tpl-item";
+
+    const btn = document.createElement("button");
+    btn.className = "btn chip tpl-btn";
+    btn.textContent = tpl.name;
+    btn.title = managingTemplates ? "点击右上角 × 删除" : `载入模板：${tpl.name}`;
+    btn.addEventListener("click", () => {
+      if (managingTemplates) return;
+      applyTemplateSpec(tpl.spec);
+      setNotice(`已载入快捷模板：${tpl.name}`);
+    });
+
+    const del = document.createElement("button");
+    del.className = "tpl-del";
+    del.type = "button";
+    del.textContent = "×";
+    del.title = `删除模板：${tpl.name}`;
+    del.addEventListener("click", (e) => {
+      e.stopPropagation();
+      quickTemplates.splice(idx, 1);
+      saveQuickTemplates();
+      renderQuickTemplates();
+    });
+
+    wrap.append(btn, del);
+    container.appendChild(wrap);
+  });
 }
 
 function loadDraft() {
@@ -998,26 +1141,9 @@ function bindEvents() {
     scheduleRender(true);
   });
 
-  document.querySelectorAll(".preset-btn").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      state.length_mm = parseInt(btn.dataset.len, 10) || 40;
-      const m = state.margin_dots;
-      const { w: maxW, h: maxH } = canvasSize();
-      state.text_blocks = [
-        normalizeBlock({
-          ...currentBlock(),
-          kind: "text",
-          text: btn.dataset.text,
-          x_dots: m,
-          y_dots: m,
-          width_dots: maxW - 2 * m,
-          height_dots: maxH - 2 * m,
-        }),
-      ];
-      state.active_block = 0;
-      syncUiFromState();
-      scheduleRender(true);
-    });
+  $("btnManageTemplates").addEventListener("click", () => {
+    managingTemplates = !managingTemplates;
+    renderQuickTemplates();
   });
 
   $("btnLocalFonts").addEventListener("click", loadLocalFontsViaApi);
@@ -1045,17 +1171,19 @@ function bindEvents() {
   });
 
   $("btnSaveTpl").addEventListener("click", () => {
-    const payload = {
-      format: "mijia-label-studio",
-      version: 3,
-      spec: buildSpec(),
-      gap_dots: 4,
-    };
-    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = "label.mlabel";
-    a.click();
+    const first = state.text_blocks[0];
+    const suggested =
+      first?.kind === "text"
+        ? (first.text.split("\n")[0] || "").trim().slice(0, 12) || "自定义模板"
+        : first?.kind === "qr"
+        ? "二维码标签"
+        : "自定义模板";
+    const name = window.prompt("保存到快捷模板，请输入模板名称：", suggested);
+    if (name === null) return;
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    addQuickTemplate(trimmed, buildSpec());
+    setNotice(`已保存到快捷模板：${trimmed}`);
   });
 
   $("btnLoadTpl").addEventListener("click", () => $("tplFileInput").click());
@@ -1065,17 +1193,14 @@ function bindEvents() {
     try {
       const data = JSON.parse(await file.text());
       const sp = data.spec || data;
-      state.length_mm = sp.length_mm || 40;
-      state.margin_dots = sp.margin_dots ?? 6;
-      state.vertical = Boolean(sp.vertical);
-      state.text_blocks = migrateLegacySpecToBlocks(sp);
-      state.active_block = 0;
-      clampBlocks();
-      syncUiFromState();
-      scheduleRender(true);
-      setNotice(`已载入模板：${file.name}`);
+      applyTemplateSpec(sp);
+      const tplName = file.name.replace(/\.(mlabel|json)$/i, "").trim() || "导入模板";
+      addQuickTemplate(tplName, buildSpec());
+      setNotice(`已导入并保存到快捷模板：${tplName}`);
     } catch (err) {
       setNotice(`模板解析失败：${err.message || err}`, true);
+    } finally {
+      e.target.value = "";
     }
   });
 
@@ -1157,7 +1282,9 @@ function bindEvents() {
 
 async function boot() {
   loadDraft();
+  loadQuickTemplates();
   bindEvents();
+  renderQuickTemplates();
   syncUiFromState();
 
   if (!navigator.bluetooth) {

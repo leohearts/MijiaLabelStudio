@@ -46,7 +46,7 @@
           <div class="row">
             <button id="btnExportPng" class="btn chip" disabled>导出 PNG</button>
             <button id="btnSaveTpl" class="btn chip" disabled>保存模板</button>
-            <button id="btnLoadTpl" class="btn chip" disabled>载入模板</button>
+            <button id="btnLoadTpl" class="btn chip" disabled>导入模板</button>
             <input id="tplFileInput" type="file" accept=".mlabel,.json" class="hidden" />
           </div>
         </div>
@@ -63,12 +63,11 @@
       </section>
 
       <section class="card">
-        <div class="eyebrow">快捷模板</div>
-        <div class="row">
-          <button class="btn chip preset-btn" data-text="米家标签&#10;让收纳更有序" data-len="40">米家标签</button>
-          <button class="btn chip preset-btn" data-text="收纳箱 #01&#10;充电线 / 适配器" data-len="45">收纳盒</button>
-          <button class="btn chip preset-btn" data-text="路由器电源 12V" data-len="35">线缆标签</button>
+        <div class="row between" style="margin-bottom:8px;">
+          <div class="eyebrow" style="margin:0;">快捷模板</div>
+          <button id="btnManageTemplates" class="btn chip">管理</button>
         </div>
+        <div id="quickTemplates" class="tpl-list"></div>
       </section>
     </aside>
 
