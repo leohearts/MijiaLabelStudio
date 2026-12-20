@@ -366,3 +366,26 @@ def test_local_image_exclusions_before_read(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="图片文件"):
         render_label(LabelSpec(mode="image", image_path=str(tmp_path/"script.py")))
 
+
+def test_qr_caption_supports_multiline_and_custom_position():
+    default = render_label(
+        LabelSpec(mode="qr", length_mm=50, qr_data="abc", qr_caption="箱号 12\n2026")
+    )
+    assert len(default.block_bounds) == 1
+    dx, dy, dw, dh = default.block_bounds[0]
+    assert dw >= 8 and dh >= 8
+
+    moved = render_label(
+        LabelSpec(
+            mode="qr",
+            length_mm=50,
+            qr_data="abc",
+            qr_caption="箱号 12\n2026",
+            qr_caption_x_dots=dx + 20,
+            qr_caption_y_dots=2,
+        )
+    )
+    assert moved.block_bounds == [(dx + 20, 2, dw, dh)]
+    assert moved.image.tobytes() != default.image.tobytes()
+
+

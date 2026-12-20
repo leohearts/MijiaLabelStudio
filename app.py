@@ -180,7 +180,10 @@ class LabelPreview(QWidget):
         self._drag_origin = None
 
     def set_blocks(self, blocks, selected=-1, interactive=True):
-        self.blocks = [(b.x_dots, b.y_dots, b.width_dots, b.height_dots) for b in blocks]
+        self.blocks = [
+            b if isinstance(b, tuple) else (b.x_dots, b.y_dots, b.width_dots, b.height_dots)
+            for b in blocks
+        ]
         self.selected_block = selected if 0 <= selected < len(self.blocks) else -1
         self.interactive = interactive
         if not interactive or self._drag_index >= len(self.blocks):
@@ -360,6 +363,8 @@ class MainWindow(QMainWindow):
         self.restoring = True
         self.last_address = ""
         self.last_device_name = ""
+        self.qr_caption_x_dots = -1
+        self.qr_caption_y_dots = -1
         self.bridge = None
         self.text_blocks = [self._legacy_block(LabelSpec())]
         self.active_block = 0
@@ -588,11 +593,16 @@ class MainWindow(QMainWindow):
         self.qr_data = QLineEdit("https://mi.com")
         self.qr_data.setMaxLength(1024)
         self.qr_data.setPlaceholderText("短网址、编号或文字")
-        self.qr_caption = QLineEdit()
-        self.qr_caption.setMaxLength(200)
-        self.qr_caption.setPlaceholderText("可选，打印在二维码右侧")
+        self.qr_caption = QPlainTextEdit()
+        self.qr_caption.setPlaceholderText("可选，打印在二维码右侧，回车换行…")
+        self.qr_caption.setFixedHeight(72)
         ql.addRow("二维码内容", self.qr_data)
         ql.addRow("旁边的文字", self.qr_caption)
+        qr_actions = QHBoxLayout()
+        self.reset_qr_caption_button = button("重置文字位置", self.reset_qr_caption_position, "Chip")
+        qr_actions.addWidget(self.reset_qr_caption_button)
+        qr_actions.addStretch()
+        ql.addRow("", qr_actions)
         tip = heading("纸带较窄，请使用短内容，并在打印后用手机验证识读。", "Hint")
         tip.setWordWrap(True)
         ql.addRow(tip)
@@ -816,7 +826,7 @@ class MainWindow(QMainWindow):
             self.restoring = was_restoring
 
     def select_block(self, index):
-        if self.restoring or self.busy == "print_raster" or not 0 <= index < len(self.text_blocks):
+        if self.restoring or self.busy == "print_raster" or self.tabs.currentIndex() != 0 or not 0 <= index < len(self.text_blocks):
             return
         self._sync_active_block()
         self.active_block = index
@@ -982,8 +992,25 @@ class MainWindow(QMainWindow):
         blocks = align_blocks(self.text_blocks, edge)
         self._apply_layout(blocks, f"已将 {len(blocks)} 个文字框及框内文字{self.edge_buttons[edge].text()}。")
 
+    def reset_qr_caption_position(self):
+        if self.busy == "print_raster":
+            return
+        self.qr_caption_x_dots = -1
+        self.qr_caption_y_dots = -1
+        self.render_preview()
+
     def move_text_block(self, index, x, y):
-        if self.busy == "print_raster" or self.tabs.currentIndex() != 0 or not 0 <= index < len(self.text_blocks):
+        if self.busy == "print_raster":
+            return
+        if self.tabs.currentIndex() == 1:
+            if index != 0 or not self.qr_caption.toPlainText():
+                return
+            cw, ch = self._canvas_dots()
+            self.qr_caption_x_dots = max(0, min(cw - 1, x))
+            self.qr_caption_y_dots = max(0, min(ch - 1, y))
+            self.render_preview()
+            return
+        if self.tabs.currentIndex() != 0 or not 0 <= index < len(self.text_blocks):
             return
         if self.active_block != index:
             self.select_block(index)
@@ -1026,7 +1053,8 @@ class MainWindow(QMainWindow):
             font_px=self.font_size.value(), bold=self.bold.isChecked(),
             align=("center", "left", "right")[self.align.currentIndex()],
             autofit=self.autofit.isChecked(), margin_dots=self.margin.value(),
-            qr_data=self.qr_data.text(), qr_caption=self.qr_caption.text(),
+            qr_data=self.qr_data.text(), qr_caption=self.qr_caption.toPlainText(),
+            qr_caption_x_dots=self.qr_caption_x_dots, qr_caption_y_dots=self.qr_caption_y_dots,
             image_path=self.current_image, threshold=self.threshold.value(), dither=self.dither.isChecked(),
             text_blocks=[replace(block) for block in self.text_blocks],
             vertical=self.rotate_button.isChecked(),
@@ -1050,7 +1078,9 @@ class MainWindow(QMainWindow):
             self._clamp_blocks()
             self._load_active_controls()
             self.qr_data.setText(spec.qr_data)
-            self.qr_caption.setText(spec.qr_caption)
+            self.qr_caption.setPlainText(spec.qr_caption)
+            self.qr_caption_x_dots = spec.qr_caption_x_dots
+            self.qr_caption_y_dots = spec.qr_caption_y_dots
             self.current_image = spec.image_path
             self.image_label.setText(Path(spec.image_path).name if spec.image_path else "支持 PNG / JPG / BMP / WebP")
             self.threshold.setValue(spec.threshold)
@@ -1065,17 +1095,25 @@ class MainWindow(QMainWindow):
         self.preview.vertical = self.rotate_button.isChecked()
         try:
             spec = self.spec()
-            self.preview.set_blocks(spec.text_blocks if spec.mode == "text" else [], self.active_block,
-                                    spec.mode == "text" and self.busy != "print_raster")
             self.last_result = render_label(spec)
+            if spec.mode == "text":
+                self.preview.set_blocks(spec.text_blocks, self.active_block, self.busy != "print_raster")
+            elif spec.mode == "qr" and self.last_result.block_bounds:
+                self.preview.set_blocks(self.last_result.block_bounds, 0, self.busy != "print_raster")
+            else:
+                self.preview.set_blocks([], -1, False)
             smooth = self.preview_mode.currentData() == "smooth" and spec.mode == "text"
             display_image = render_display_preview(spec, self.last_result) if smooth else None
             self.preview.set_label(self.last_result, display_image=display_image, smooth=smooth)
             cw, ch = self.last_result.image.size
             orient = "竖排" if spec.vertical else "横排"
             self.size_label.setText(f"{cw} × {ch} dots  ·  {orient}热敏黑白")
-            hint = ("点击编号框选择文字，拖动调整位置；方向键微调，Shift + 方向键移动 1 mm。"
-                    if spec.mode == "text" else "预览与发送到打印机的黑白图像一致。")
+            if spec.mode == "text":
+                hint = "点击编号框选择文字，拖动调整位置；方向键微调，Shift + 方向键移动 1 mm。"
+            elif spec.mode == "qr" and self.last_result.block_bounds:
+                hint = "拖动预览中的文字框调整说明位置；方向键微调，Shift + 方向键移动 1 mm。"
+            else:
+                hint = "预览与发送到打印机的黑白图像一致。"
             warnings = self.last_result.warnings
             if len(warnings) > 2:
                 hint = f"{len(warnings)} 个文字块已自动缩小。悬停查看详情，或点击“统一字体”使用相同字号。"
@@ -1168,7 +1206,13 @@ class MainWindow(QMainWindow):
         self.undo_layout_button.setEnabled(bool(self.layout_history))
         self.margin.setVisible(not is_text)
         self.margin_label.setVisible(not is_text)
-        self.preview.interactive = is_text and self.busy != "print_raster"
+        self.preview.interactive = (
+            (is_text or (self.tabs.currentIndex() == 1 and bool(self.qr_caption.toPlainText())))
+            and self.busy != "print_raster"
+        )
+        self.reset_qr_caption_button.setEnabled(
+            self.busy != "print_raster" and (self.qr_caption_x_dots >= 0 or self.qr_caption_y_dots >= 0)
+        )
         if not self.preview.interactive:
             self.preview._drag_index = -1
         if self.busy != "print_raster":
