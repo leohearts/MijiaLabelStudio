@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QFrame, QLabel, QPushButton, QHBoxLayout,
     QVBoxLayout, QGridLayout, QFormLayout, QComboBox, QSpinBox, QDoubleSpinBox, QCheckBox,
     QPlainTextEdit, QLineEdit, QTabWidget, QListWidget, QListWidgetItem,
-    QFileDialog, QMessageBox, QProgressBar, QSizePolicy,
+    QFileDialog, QMessageBox, QProgressBar, QSizePolicy, QScrollArea,
 )
 
 from label_renderer import (
@@ -194,9 +194,23 @@ class LabelPreview(QWidget):
         length_dots = self.length_mm * 8
         return (96, length_dots) if self.vertical else (length_dots, 96)
 
+    def _vertical_scale(self):
+        return max(1.0, min((self.width()-80)/96, 2.2))
+
+    def sync_canvas_height(self):
+        if self.vertical:
+            scale = self._vertical_scale()
+            needed = max(240, round(self.length_mm * 8 * scale + 96))
+            self.setMinimumHeight(needed)
+        else:
+            self.setMinimumHeight(166)
+
     def label_rect(self):
         dots_w, dots_h = self.canvas_dots()
-        scale = max(.01, min((self.width()-80)/dots_w, (self.height()-74)/dots_h, 3.0))
+        if self.vertical:
+            scale = self._vertical_scale()
+        else:
+            scale = max(.01, min((self.width()-80)/dots_w, (self.height()-74)/dots_h, 3.0))
         width, height = dots_w*scale, dots_h*scale
         return QRectF((self.width()-width)/2, (self.height()-height)/2-18, width, height)
 
@@ -492,7 +506,11 @@ class MainWindow(QMainWindow):
         self.preview = LabelPreview()
         self.preview.blockSelected.connect(self.select_block)
         self.preview.blockMoved.connect(self.move_text_block)
-        pv.addWidget(self.preview, 1)
+        self.preview_scroll = QScrollArea()
+        self.preview_scroll.setWidgetResizable(True)
+        self.preview_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.preview_scroll.setWidget(self.preview)
+        pv.addWidget(self.preview_scroll, 1)
         self.render_hint = heading("预览与发送到打印机的黑白图像一致。", "Hint")
         self.render_hint.setWordWrap(True)
         pv.addWidget(self.render_hint)
@@ -1093,6 +1111,7 @@ class MainWindow(QMainWindow):
         self.render_timer.stop()
         self.preview.length_mm = self.length.value()
         self.preview.vertical = self.rotate_button.isChecked()
+        self.preview.sync_canvas_height()
         try:
             spec = self.spec()
             self.last_result = render_label(spec)

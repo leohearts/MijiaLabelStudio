@@ -128,6 +128,7 @@ function syncUiFromState() {
   rotBtn.textContent = state.vertical ? "↻ 竖排打印" : "↻ 横排打印";
   rotBtn.classList.toggle("active", Boolean(state.vertical));
   canvas.classList.toggle("vertical", Boolean(state.vertical));
+  canvas.parentElement?.classList.toggle("vertical", Boolean(state.vertical));
 
   const { w: cw, h: ch } = canvasSize();
   $("blockX").max = String(cw);
@@ -228,14 +229,28 @@ function handleBleState(s) {
 
 function getLabelRect() {
   const dpr = window.devicePixelRatio || 1;
-  const cw = canvas.clientWidth || 640;
-  const ch = canvas.clientHeight || 210;
+  const wrap = canvas.parentElement;
+  const cw = (wrap ? wrap.clientWidth : canvas.clientWidth) || 640;
+  const { w: dotsW, h: dotsH } = canvasSize();
+  let scale;
+  let ch;
+  if (state.vertical) {
+    scale = Math.max(1.0, Math.min((cw - 48) / dotsW, 2.2));
+    ch = Math.max(240, Math.round(dotsH * scale + 48));
+    if (canvas.style.height !== `${ch}px`) {
+      canvas.style.height = `${ch}px`;
+    }
+  } else {
+    if (canvas.style.height) {
+      canvas.style.height = "";
+    }
+    ch = canvas.clientHeight || 210;
+    scale = Math.max(0.1, Math.min((cw - 48) / dotsW, (ch - 44) / dotsH, 3.0));
+  }
   if (canvas.width !== Math.round(cw * dpr) || canvas.height !== Math.round(ch * dpr)) {
     canvas.width = Math.round(cw * dpr);
     canvas.height = Math.round(ch * dpr);
   }
-  const { w: dotsW, h: dotsH } = canvasSize();
-  const scale = Math.max(0.1, Math.min((cw - 48) / dotsW, (ch - 44) / dotsH, 3.0));
   const w = dotsW * scale;
   const h = dotsH * scale;
   return {
@@ -385,6 +400,7 @@ function hitBlock(clientX, clientY) {
 canvas.addEventListener("pointerdown", (e) => {
   const idx = hitBlock(e.clientX, e.clientY);
   if (idx < 0) return;
+  e.preventDefault();
   canvas.focus();
   canvas.setPointerCapture(e.pointerId);
   state.active_block = idx;
