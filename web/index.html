@@ -92,7 +92,7 @@
         <div class="preview-wrap">
           <canvas id="previewCanvas" tabindex="0"></canvas>
         </div>
-        <div id="renderHint" class="hint" style="margin-top:8px;">点击编号框选择文字，拖动调整位置；方向键微调，Shift + 方向键移动 1 mm。</div>
+        <div id="renderHint" class="hint" style="margin-top:8px;">点击编号框选择元素，拖动调整位置；方向键微调，Shift + 方向键移动 1 mm。</div>
       </section>
 
       <section class="card">
@@ -105,17 +105,12 @@
           </div>
         </div>
 
-        <div class="tabs">
-          <button class="tab-btn active" data-mode="text">文字</button>
-          <button class="tab-btn" data-mode="qr">二维码</button>
-          <button class="tab-btn" data-mode="image">图片</button>
-        </div>
-
-        <!-- Text Mode -->
-        <div id="panel-text" class="tab-panel active">
+        <div class="element-editor">
           <div class="row">
             <select id="blockSelector"></select>
-            <button id="btnAddBlock" class="btn chip">+ 添加文字块</button>
+            <button id="btnAddBlock" class="btn chip">+ 添加文字</button>
+            <button id="btnAddQr" class="btn chip">+ 添加二维码</button>
+            <button id="btnAddImage" class="btn chip">+ 添加图片</button>
             <button id="btnDupBlock" class="btn chip">复制</button>
             <button id="btnDelBlock" class="btn chip">删除</button>
             <button id="btnUniformFont" class="btn chip">统一字体</button>
@@ -123,27 +118,56 @@
             <button id="btnSpaceV" class="btn chip">上下均分</button>
           </div>
 
-          <textarea id="textInput" rows="3" placeholder="输入当前文字块的内容，回车换行…">米家标签
+          <!-- Text Element Config -->
+          <div id="config-text" class="tab-panel active">
+            <textarea id="textInput" rows="3" placeholder="输入当前文字块的内容，回车换行…">米家标签
 让收纳更有序</textarea>
 
-          <div class="font-bar">
-            <select id="fontFamily"></select>
-            <label for="fontSize">字号</label>
-            <input id="fontSize" type="number" min="8" max="72" value="32" />
-            <label class="checkbox-label"><input id="boldCheck" type="checkbox" checked /><span>加粗</span></label>
-            <select id="alignSelect">
-              <option value="center">水平居中</option>
-              <option value="left">左对齐</option>
-              <option value="right">右对齐</option>
-            </select>
-            <select id="valignSelect">
-              <option value="center">垂直居中</option>
-              <option value="top">顶部对齐</option>
-              <option value="bottom">底部对齐</option>
-            </select>
-            <label class="checkbox-label"><input id="autofitCheck" type="checkbox" checked /><span>自动缩小</span></label>
+            <div class="font-bar">
+              <select id="fontFamily"></select>
+              <label for="fontSize">字号</label>
+              <input id="fontSize" type="number" min="8" max="72" value="32" />
+              <label class="checkbox-label"><input id="boldCheck" type="checkbox" checked /><span>加粗</span></label>
+              <select id="alignSelect">
+                <option value="center">水平居中</option>
+                <option value="left">左对齐</option>
+                <option value="right">右对齐</option>
+              </select>
+              <select id="valignSelect">
+                <option value="center">垂直居中</option>
+                <option value="top">顶部对齐</option>
+                <option value="bottom">底部对齐</option>
+              </select>
+              <label class="checkbox-label"><input id="autofitCheck" type="checkbox" checked /><span>自动缩小</span></label>
+            </div>
           </div>
 
+          <!-- QR Element Config -->
+          <div id="config-qr" class="tab-panel">
+            <div class="field">
+              <label for="qrData">二维码内容</label>
+              <input id="qrData" type="text" value="https://mi.com" placeholder="短网址、编号或文字" />
+            </div>
+            <div class="hint">纸带较窄，请使用短内容；可拖动或在下方调整二维码框位置与尺寸，打印后用手机验证识读。</div>
+          </div>
+
+          <!-- Image Element Config -->
+          <div id="config-image" class="tab-panel">
+            <div class="row">
+              <button id="btnChooseImage" class="btn">选择本地图片</button>
+              <button id="btnClearImage" class="btn chip">清空</button>
+              <span id="imageName" class="hint">支持 PNG / JPG / BMP / WebP</span>
+              <input id="imageFileInput" type="file" accept="image/*" class="hidden" />
+            </div>
+            <div class="row">
+              <label for="threshold">黑白阈值</label>
+              <input id="threshold" type="range" min="0" max="255" value="160" />
+              <span id="thresholdVal">160</span>
+              <label class="checkbox-label"><input id="ditherCheck" type="checkbox" /><span>照片抖动</span></label>
+            </div>
+          </div>
+
+          <!-- Shared Element Geometry -->
           <div class="field-grid">
             <div class="field">
               <label for="blockX">X (dots)</label>
@@ -161,35 +185,6 @@
               <label for="blockH">高 (dots)</label>
               <input id="blockH" type="number" min="8" max="96" value="84" />
             </div>
-          </div>
-        </div>
-
-        <!-- QR Mode -->
-        <div id="panel-qr" class="tab-panel">
-          <div class="field">
-            <label for="qrData">二维码内容</label>
-            <input id="qrData" type="text" value="https://mi.com" placeholder="短网址、编号或文字" />
-          </div>
-          <div class="field">
-            <label for="qrCaption">旁边的文字（可选，支持换行）</label>
-            <textarea id="qrCaption" rows="2" placeholder="可选，横排打印在右侧、竖排打印在下方，回车换行…"></textarea>
-          </div>
-          <div class="hint">纸带较窄，请使用短内容，并在打印后用手机验证识读。</div>
-        </div>
-
-        <!-- Image Mode -->
-        <div id="panel-image" class="tab-panel">
-          <div class="row">
-            <button id="btnChooseImage" class="btn">选择本地图片</button>
-            <button id="btnClearImage" class="btn chip">清空</button>
-            <span id="imageName" class="hint">支持 PNG / JPG / BMP / WebP</span>
-            <input id="imageFileInput" type="file" accept="image/*" class="hidden" />
-          </div>
-          <div class="row">
-            <label for="threshold">黑白阈值</label>
-            <input id="threshold" type="range" min="0" max="255" value="160" />
-            <span id="thresholdVal">160</span>
-            <label class="checkbox-label"><input id="ditherCheck" type="checkbox" /><span>照片抖动</span></label>
           </div>
         </div>
       </section>

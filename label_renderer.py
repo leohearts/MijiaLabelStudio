@@ -86,6 +86,11 @@ class TextBlock:
     align: str = "left"
     autofit: bool = True
     valign: str = "center"
+    kind: str = "text"
+    qr_data: str = ""
+    image_path: str = ""
+    threshold: int = 160
+    dither: bool = False
 
 
 @dataclass(slots=True)
@@ -183,9 +188,15 @@ def _validate(spec: LabelSpec) -> None:
     block_text_bytes = 0
     for index, block in enumerate(spec.text_blocks, start=1):
         if type(block) is not TextBlock:
-            raise ValueError(f"第 {index} 个文字块必须是 TextBlock")
-        text_value = _bounded_string(block.text, f"第 {index} 个文字块文本", 8192)
+            raise ValueError(f"第 {index} 个元素必须是 TextBlock")
+        if block.kind not in {"text", "qr", "image"}:
+            raise ValueError(f"第 {index} 个元素的类型无效")
+        text_value = _bounded_string(block.text, f"第 {index} 个元素文本", 8192)
         block_text_bytes += len(text_value.encode("utf-8"))
+        _bounded_string(block.qr_data, f"第 {index} 个二维码内容", 4096)
+        _bounded_string(block.image_path, f"第 {index} 个图片路径", 2048)
+        _plain_int(block.threshold, f"第 {index} 个图片元素的 threshold", 0, 255)
+        _plain_bool(block.dither, f"第 {index} 个图片元素的 dither")
         for value, name in (
             (block.x_dots, "x_dots"),
             (block.y_dots, "y_dots"),
@@ -215,9 +226,12 @@ def _validate(spec: LabelSpec) -> None:
     if block_text_bytes > 8192:
         raise ValueError("文字块文本总量过长")
     if spec.mode == "text" and spec.text_blocks and not any(
-        block.text.strip() for block in spec.text_blocks
+        (block.kind == "text" and block.text.strip())
+        or (block.kind == "qr" and block.qr_data.strip())
+        or block.kind == "image"
+        for block in spec.text_blocks
     ):
-        raise ValueError("至少一个文字块必须包含非空白文字")
+        raise ValueError("至少一个元素必须包含非空白内容")
 
 
 def _escape_fc_pattern(name: str) -> str:
@@ -550,15 +564,72 @@ def _render_text(spec: LabelSpec, canvas: Image.Image, warnings: list[str]) -> i
     return effective
 
 
+def _draw_qr_in_box(
+    canvas: Image.Image,
+    qr_data: str,
+    box: tuple[int, int, int, int],
+    warnings: list[str],
+    index: int,
+) -> None:
+    matrix = _qr_matrix(qr_data)
+    modules = len(matrix)
+    left, top, right, bottom = box
+    avail_w = right - left
+    avail_h = bottom - top
+    scale = min(avail_w // modules, avail_h // modules)
+    if scale < 1:
+        raise ValueError("二维码区域过小，请增大宽高或缩短内容")
+    if scale == 1:
+        warnings.append(f"第 {index} 个二维码模块仅 1 像素，建议增大框尺寸以确保可识读")
+    qr_size = modules * scale
+    x0 = left + (avail_w - qr_size) // 2
+    y0 = top + (avail_h - qr_size) // 2
+    draw = ImageDraw.Draw(canvas)
+    for row, values in enumerate(matrix):
+        for column, black in enumerate(values):
+            if black:
+                x = x0 + column * scale
+                y = y0 + row * scale
+                draw.rectangle((x, y, x + scale - 1, y + scale - 1), fill=0)
+
+
 def _render_text_blocks(
     spec: LabelSpec, canvas: Image.Image, warnings: list[str]
 ) -> tuple[list[tuple[int, int, int, int]], list[int]]:
     bounds: list[tuple[int, int, int, int]] = []
     font_sizes: list[int] = []
     for index, block in enumerate(spec.text_blocks, start=1):
+        box = (
+            block.x_dots,
+            block.y_dots,
+            block.x_dots + block.width_dots,
+            block.y_dots + block.height_dots,
+        )
         bounds.append(
             (block.x_dots, block.y_dots, block.width_dots, block.height_dots)
         )
+        if block.kind == "qr":
+            font_sizes.append(0)
+            if not block.qr_data.strip():
+                warnings.append(f"第 {index} 个二维码尚未填写内容")
+                continue
+            try:
+                _draw_qr_in_box(canvas, block.qr_data, box, warnings, index)
+            except ValueError as exc:
+                raise ValueError(f"第 {index} 个二维码：{exc}") from exc
+            continue
+        if block.kind == "image":
+            font_sizes.append(0)
+            if not block.image_path:
+                warnings.append(f"第 {index} 个图片尚未选择文件")
+                continue
+            try:
+                _draw_image_in_box(
+                    canvas, block.image_path, block.threshold, block.dither, box
+                )
+            except ValueError as exc:
+                raise ValueError(f"第 {index} 个图片：{exc}") from exc
+            continue
         if not block.text.strip():
             font_sizes.append(0)
             continue
@@ -567,12 +638,7 @@ def _render_text_blocks(
                 canvas,
                 block,
                 block.text,
-                (
-                    block.x_dots,
-                    block.y_dots,
-                    block.x_dots + block.width_dots,
-                    block.y_dots + block.height_dots,
-                ),
+                box,
             )
         except ValueError as exc:
             raise ValueError(f"第 {index} 个文字块：{exc}") from exc
@@ -726,8 +792,14 @@ def _safe_image_path(raw: str) -> Path:
     return path
 
 
-def _render_image(spec: LabelSpec, canvas: Image.Image) -> None:
-    path = _safe_image_path(spec.image_path)
+def _draw_image_in_box(
+    canvas: Image.Image,
+    image_path: str,
+    threshold: int,
+    dither: bool,
+    box: tuple[int, int, int, int],
+) -> None:
+    path = _safe_image_path(image_path)
     try:
         size = path.stat().st_size
     except OSError as exc:
@@ -736,8 +808,8 @@ def _render_image(spec: LabelSpec, canvas: Image.Image) -> None:
         raise ValueError("请选择有效的本地图像文件")
     if size > MAX_IMAGE_BYTES:
         raise ValueError("图像文件过大")
-    m = spec.margin_dots
-    target_w, target_h = canvas.width - 2 * m, canvas.height - 2 * m
+    left, top, right, bottom = box
+    target_w, target_h = right - left, bottom - top
     try:
         with Image.open(path) as opened:
             width, height = opened.size
@@ -759,13 +831,24 @@ def _render_image(spec: LabelSpec, canvas: Image.Image) -> None:
     background.alpha_composite(rgba)
     gray = background.convert("L")
     gray.thumbnail((target_w, target_h), Image.Resampling.LANCZOS)
-    if spec.dither:
+    if dither:
         mono = gray.convert("1", dither=Image.Dither.FLOYDSTEINBERG)
     else:
-        mono = gray.point(lambda pixel: 0 if pixel < spec.threshold else 255, mode="1")
-    x = m + (target_w - mono.width) // 2
-    y = m + (target_h - mono.height) // 2
+        mono = gray.point(lambda pixel: 0 if pixel < threshold else 255, mode="1")
+    x = left + (target_w - mono.width) // 2
+    y = top + (target_h - mono.height) // 2
     canvas.paste(mono, (x, y))
+
+
+def _render_image(spec: LabelSpec, canvas: Image.Image) -> None:
+    m = spec.margin_dots
+    _draw_image_in_box(
+        canvas,
+        spec.image_path,
+        spec.threshold,
+        spec.dither,
+        (m, m, canvas.width - m, canvas.height - m),
+    )
 
 
 def _pack_native(preview: Image.Image, vertical: bool = False) -> bytes:
@@ -853,19 +936,22 @@ def render_display_preview(
         for block, bounds, effective in zip(
             spec.text_blocks, result.block_bounds, result.block_font_sizes
         ):
-            _draw_display_text(
-                display,
-                block,
-                block.text,
-                (
-                    bounds[0],
-                    bounds[1],
-                    bounds[0] + bounds[2],
-                    bounds[1] + bounds[3],
-                ),
-                effective,
-                scale,
-            )
+            bx, by, bw, bh = bounds
+            if block.kind == "text":
+                if effective > 0:
+                    _draw_display_text(
+                        display,
+                        block,
+                        block.text,
+                        (bx, by, bx + bw, by + bh),
+                        effective,
+                        scale,
+                    )
+            else:
+                patch = result.image.crop((bx, by, bx + bw, by + bh)).convert("L")
+                enlarged = patch.resize((bw * scale, bh * scale), Image.Resampling.NEAREST)
+                mask = ImageChops.invert(enlarged)
+                display.paste(0, (bx * scale, by * scale), mask)
     else:
         if result.effective_font_px <= 0:
             raise ValueError("result 缺少文字布局信息")

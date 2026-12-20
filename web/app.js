@@ -17,32 +17,43 @@ let savedBleDevice = null;
 let previewImg = null;
 let dragState = null;
 
+function normalizeBlock(raw = {}) {
+  return {
+    kind: raw.kind || "text",
+    text: raw.text ?? "新文字",
+    qr_data: raw.qr_data ?? "https://mi.com",
+    image_path: raw.image_path ?? "",
+    image_name: raw.image_name ?? "",
+    threshold: raw.threshold ?? 160,
+    dither: Boolean(raw.dither),
+    x_dots: raw.x_dots ?? 6,
+    y_dots: raw.y_dots ?? 6,
+    width_dots: raw.width_dots ?? 120,
+    height_dots: raw.height_dots ?? 84,
+    font_family: raw.font_family || "微软雅黑",
+    font_px: raw.font_px ?? 24,
+    bold: raw.bold ?? true,
+    align: raw.align || "center",
+    autofit: raw.autofit ?? true,
+    valign: raw.valign || "center",
+  };
+}
+
 const state = {
-  mode: "text",
   length_mm: 40,
   margin_dots: 6,
   active_block: 0,
   text_blocks: [
-    {
+    normalizeBlock({
+      kind: "text",
       text: "米家标签\n让收纳更有序",
       x_dots: 6,
       y_dots: 6,
       width_dots: 308,
       height_dots: 84,
-      font_family: "微软雅黑",
       font_px: 32,
-      bold: true,
-      align: "center",
-      autofit: true,
-      valign: "center",
-    },
+    }),
   ],
-  qr_data: "https://mi.com",
-  qr_caption: "",
-  image_path: "",
-  image_name: "",
-  threshold: 160,
-  dither: false,
   smooth: true,
   vertical: false,
 };
@@ -65,9 +76,85 @@ function setPill(id, text, cls = "") {
 
 function saveDraft() {
   try {
-    const copy = { ...state, image_path: "" };
+    const copy = {
+      ...state,
+      text_blocks: state.text_blocks.map((b) => ({
+        ...b,
+        image_path: "",
+        image_name: "",
+      })),
+    };
     localStorage.setItem(DRAFT_KEY, JSON.stringify(copy));
   } catch (_) {}
+}
+
+function migrateLegacySpecToBlocks(sp) {
+  const m = sp.margin_dots ?? state.margin_dots;
+  const len = (sp.length_mm || state.length_mm) * 8;
+  const maxW = sp.vertical ? 96 : len;
+  const maxH = sp.vertical ? len : 96;
+  if (sp.mode === "qr") {
+    const qrSize = Math.max(24, Math.min(maxW - 2 * m, maxH - 2 * m));
+    const blocks = [
+      normalizeBlock({
+        kind: "qr",
+        qr_data: sp.qr_data || "https://mi.com",
+        x_dots: m,
+        y_dots: m,
+        width_dots: qrSize,
+        height_dots: qrSize,
+      }),
+    ];
+    if (sp.qr_caption) {
+      blocks.push(
+        normalizeBlock({
+          kind: "text",
+          text: sp.qr_caption,
+          x_dots: sp.vertical ? m : Math.min(m + qrSize + 4, maxW - 16),
+          y_dots: sp.vertical ? Math.min(m + qrSize + 4, maxH - 16) : m,
+          width_dots: sp.vertical ? maxW - 2 * m : Math.max(16, maxW - 2 * m - qrSize - 4),
+          height_dots: sp.vertical ? Math.max(16, maxH - 2 * m - qrSize - 4) : maxH - 2 * m,
+          font_family: sp.font_family || "微软雅黑",
+          font_px: sp.font_px || 24,
+          bold: sp.bold ?? true,
+          align: sp.align || "center",
+          autofit: sp.autofit ?? true,
+        })
+      );
+    }
+    return blocks;
+  }
+  if (sp.mode === "image") {
+    return [
+      normalizeBlock({
+        kind: "image",
+        threshold: sp.threshold ?? 160,
+        dither: Boolean(sp.dither),
+        x_dots: m,
+        y_dots: m,
+        width_dots: maxW - 2 * m,
+        height_dots: maxH - 2 * m,
+      }),
+    ];
+  }
+  if (Array.isArray(sp.text_blocks) && sp.text_blocks.length > 0) {
+    return sp.text_blocks.map((blk) => normalizeBlock({ ...blk, image_path: "", image_name: "" }));
+  }
+  return [
+    normalizeBlock({
+      kind: "text",
+      text: sp.text || "",
+      x_dots: m,
+      y_dots: m,
+      width_dots: maxW - 2 * m,
+      height_dots: maxH - 2 * m,
+      font_family: sp.font_family || "微软雅黑",
+      font_px: sp.font_px || 32,
+      bold: sp.bold ?? true,
+      align: sp.align || "center",
+      autofit: sp.autofit ?? true,
+    }),
+  ];
 }
 
 function loadDraft() {
@@ -75,10 +162,13 @@ function loadDraft() {
     const raw = localStorage.getItem(DRAFT_KEY);
     if (!raw) return;
     const saved = JSON.parse(raw);
-    if (saved && Array.isArray(saved.text_blocks) && saved.text_blocks.length > 0) {
-      Object.assign(state, saved, { image_path: "", image_name: "" });
-      state.active_block = Math.min(state.active_block || 0, state.text_blocks.length - 1);
-    }
+    if (!saved || typeof saved !== "object") return;
+    state.length_mm = saved.length_mm || 40;
+    state.margin_dots = saved.margin_dots ?? 6;
+    state.smooth = saved.smooth ?? true;
+    state.vertical = Boolean(saved.vertical);
+    state.text_blocks = migrateLegacySpecToBlocks(saved);
+    state.active_block = Math.min(saved.active_block || 0, state.text_blocks.length - 1);
   } catch (_) {}
 }
 
@@ -94,7 +184,7 @@ function canvasSize() {
 function buildSpec() {
   const b = currentBlock();
   return {
-    mode: state.mode,
+    mode: "text",
     text: b.text,
     length_mm: state.length_mm,
     font_family: b.font_family,
@@ -103,11 +193,6 @@ function buildSpec() {
     align: b.align,
     autofit: b.autofit,
     margin_dots: state.margin_dots,
-    qr_data: state.qr_data,
-    qr_caption: state.qr_caption,
-    image_path: state.image_path,
-    threshold: state.threshold,
-    dither: state.dither,
     text_blocks: state.text_blocks,
     vertical: Boolean(state.vertical),
   };
@@ -117,12 +202,6 @@ function syncUiFromState() {
   $("lengthMm").value = state.length_mm;
   $("marginDots").value = state.margin_dots;
   $("smoothPreview").checked = state.smooth;
-  $("qrData").value = state.qr_data;
-  $("qrCaption").value = state.qr_caption;
-  $("threshold").value = state.threshold;
-  $("thresholdVal").textContent = String(state.threshold);
-  $("ditherCheck").checked = state.dither;
-  $("imageName").textContent = state.image_name || "支持 PNG / JPG / BMP / WebP";
 
   const rotBtn = $("btnRotateCanvas");
   rotBtn.textContent = state.vertical ? "↻ 竖排打印" : "↻ 横排打印";
@@ -136,31 +215,45 @@ function syncUiFromState() {
   $("blockW").max = String(cw);
   $("blockH").max = String(ch);
 
-  document.querySelectorAll(".tab-btn").forEach((btn) => {
-    btn.classList.toggle("active", btn.dataset.mode === state.mode);
-  });
-  document.querySelectorAll(".tab-panel").forEach((panel) => {
-    panel.classList.toggle("active", panel.id === `panel-${state.mode}`);
-  });
-
   const sel = $("blockSelector");
   sel.innerHTML = "";
   state.text_blocks.forEach((blk, idx) => {
     const opt = document.createElement("option");
     opt.value = String(idx);
-    const preview = (blk.text.split("\n")[0] || "空白").slice(0, 12);
-    opt.textContent = `文字块 ${idx + 1} · ${preview}`;
+    const kind = blk.kind || "text";
+    if (kind === "qr") {
+      const preview = (blk.qr_data || "空白").slice(0, 14);
+      opt.textContent = `二维码 ${idx + 1} · ${preview}`;
+    } else if (kind === "image") {
+      const preview = (blk.image_name || "未选择").slice(0, 14);
+      opt.textContent = `图片 ${idx + 1} · ${preview}`;
+    } else {
+      const preview = ((blk.text || "").split("\n")[0] || "空白").slice(0, 12);
+      opt.textContent = `文字 ${idx + 1} · ${preview}`;
+    }
     sel.appendChild(opt);
   });
   sel.value = String(state.active_block);
 
   const b = currentBlock();
+  const kind = b.kind || "text";
+  ["text", "qr", "image"].forEach((k) => {
+    $(`config-${k}`).classList.toggle("active", k === kind);
+  });
+
   $("textInput").value = b.text;
   $("fontSize").value = b.font_px;
   $("boldCheck").checked = b.bold;
   $("alignSelect").value = b.align;
   $("valignSelect").value = b.valign || "center";
   $("autofitCheck").checked = b.autofit;
+
+  $("qrData").value = b.qr_data || "";
+  $("threshold").value = b.threshold ?? 160;
+  $("thresholdVal").textContent = String(b.threshold ?? 160);
+  $("ditherCheck").checked = Boolean(b.dither);
+  $("imageName").textContent = b.image_name || "支持 PNG / JPG / BMP / WebP";
+
   $("blockX").value = b.x_dots;
   $("blockY").value = b.y_dots;
   $("blockW").value = b.width_dots;
@@ -175,7 +268,8 @@ function syncUiFromState() {
   }
 
   $("btnDelBlock").disabled = state.text_blocks.length <= 1;
-  $("btnUniformFont").disabled = state.text_blocks.length <= 1;
+  const textCount = state.text_blocks.filter((x) => (x.kind || "text") === "text").length;
+  $("btnUniformFont").disabled = textCount <= 1;
 }
 
 function updateFontList(families) {
@@ -291,31 +385,41 @@ function drawCanvas() {
   ctx.restore();
 
   if (previewImg) {
-    ctx.imageSmoothingEnabled = Boolean(state.smooth && state.mode === "text");
+    ctx.imageSmoothingEnabled = Boolean(state.smooth);
     ctx.drawImage(previewImg, r.x, r.y, r.w, r.h);
   }
 
-  // Draw text block overlays in text mode
-  if (state.mode === "text") {
-    state.text_blocks.forEach((blk, idx) => {
-      const bx = r.x + blk.x_dots * r.scale;
-      const by = r.y + blk.y_dots * r.scale;
-      const bw = blk.width_dots * r.scale;
-      const bh = blk.height_dots * r.scale;
-      const selected = idx === state.active_block;
-      ctx.save();
-      ctx.strokeStyle = selected ? "#087f71" : "#9ec2ba";
-      ctx.lineWidth = selected ? 2 : 1;
-      ctx.setLineDash(selected ? [] : [4, 3]);
-      ctx.strokeRect(bx, by, bw, bh);
-      ctx.fillStyle = selected ? "#087f71" : "#7fa59d";
-      ctx.fillRect(bx, by, 16, 15);
-      ctx.fillStyle = "#ffffff";
-      ctx.font = "bold 10px sans-serif";
-      ctx.fillText(String(idx + 1), bx + 5, by + 11);
-      ctx.restore();
-    });
-  }
+  // Draw element overlays (text, QR, image)
+  state.text_blocks.forEach((blk, idx) => {
+    const bx = r.x + blk.x_dots * r.scale;
+    const by = r.y + blk.y_dots * r.scale;
+    const bw = blk.width_dots * r.scale;
+    const bh = blk.height_dots * r.scale;
+    const selected = idx === state.active_block;
+    const kind = blk.kind || "text";
+    ctx.save();
+    ctx.strokeStyle = selected ? "#087f71" : "#9ec2ba";
+    ctx.lineWidth = selected ? 2 : 1;
+    ctx.setLineDash(selected ? [] : [4, 3]);
+    ctx.strokeRect(bx, by, bw, bh);
+    if (kind === "image" && !blk.image_path) {
+      ctx.fillStyle = "rgba(18, 119, 109, 0.06)";
+      ctx.fillRect(bx, by, bw, bh);
+      ctx.fillStyle = "#6e808a";
+      ctx.font = "11px sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("图片", bx + bw / 2, by + bh / 2);
+      ctx.textAlign = "start";
+      ctx.textBaseline = "alphabetic";
+    }
+    ctx.fillStyle = selected ? "#087f71" : "#7fa59d";
+    ctx.fillRect(bx, by, 16, 15);
+    ctx.fillStyle = "#ffffff";
+    ctx.font = "bold 10px sans-serif";
+    ctx.fillText(String(idx + 1), bx + 5, by + 11);
+    ctx.restore();
+  });
 
   ctx.restore();
 }
@@ -352,10 +456,7 @@ function doRender() {
     hintEl.textContent = res.warnings.join("；");
     hintEl.className = "hint warn";
   } else {
-    hintEl.textContent =
-      state.mode === "text"
-        ? "点击编号框选择文字，拖动调整位置；方向键微调，Shift + 方向键移动 1 mm。"
-        : "预览与发送到打印机的黑白图像一致。";
+    hintEl.textContent = "点击编号框选择元素，拖动调整位置；方向键微调，Shift + 方向键移动 1 mm。";
     hintEl.className = "hint";
   }
 
@@ -379,7 +480,6 @@ function clampBlocks() {
 }
 
 function hitBlock(clientX, clientY) {
-  if (state.mode !== "text") return -1;
   const rect = canvas.getBoundingClientRect();
   const px = clientX - rect.left;
   const py = clientY - rect.top;
@@ -440,7 +540,6 @@ canvas.addEventListener("pointerup", () => {
 });
 
 canvas.addEventListener("keydown", (e) => {
-  if (state.mode !== "text") return;
   const map = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
   const delta = map[e.key];
   if (!delta) return;
@@ -584,14 +683,6 @@ function bindEvents() {
     );
   });
 
-  document.querySelectorAll(".tab-btn").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      state.mode = btn.dataset.mode;
-      syncUiFromState();
-      scheduleRender(true);
-    });
-  });
-
   $("lengthMm").addEventListener("input", (e) => {
     const v = Math.max(10, Math.min(150, parseInt(e.target.value, 10) || 40));
     state.length_mm = v;
@@ -682,26 +773,43 @@ function bindEvents() {
     });
   }
 
-  $("btnAddBlock").addEventListener("click", () => {
+  const addElement = (kind) => {
     if (state.text_blocks.length >= 32) return;
     const old = currentBlock();
     const { w: maxW, h: maxH } = canvasSize();
     const m = state.margin_dots;
-    const newW = state.vertical ? maxW - 2 * m : Math.min(120, maxW - 2 * m);
-    const newH = state.vertical ? Math.min(120, maxH - 2 * m) : maxH - 2 * m;
-    state.text_blocks.push({
-      ...old,
-      text: "新文字",
-      x_dots: state.vertical ? m : Math.min(old.x_dots + 12, maxW - newW),
-      y_dots: state.vertical ? Math.min(old.y_dots + 12, maxH - newH) : m,
-      width_dots: newW,
-      height_dots: newH,
-    });
+    let newW, newH;
+    if (kind === "qr" || kind === "image") {
+      const side = Math.max(24, Math.min(84, maxW - 2 * m, maxH - 2 * m));
+      newW = side;
+      newH = side;
+    } else {
+      newW = state.vertical ? maxW - 2 * m : Math.min(120, maxW - 2 * m);
+      newH = state.vertical ? Math.min(120, maxH - 2 * m) : maxH - 2 * m;
+    }
+    state.text_blocks.push(
+      normalizeBlock({
+        ...old,
+        kind,
+        text: kind === "text" ? "新文字" : old.text,
+        qr_data: kind === "qr" ? "https://mi.com" : old.qr_data,
+        image_path: "",
+        image_name: "",
+        x_dots: state.vertical ? m : Math.min(old.x_dots + 12, Math.max(0, maxW - newW)),
+        y_dots: state.vertical ? Math.min(old.y_dots + 12, Math.max(0, maxH - newH)) : m,
+        width_dots: newW,
+        height_dots: newH,
+      })
+    );
     state.active_block = state.text_blocks.length - 1;
     clampBlocks();
     syncUiFromState();
     scheduleRender(true);
-  });
+  };
+
+  $("btnAddBlock").addEventListener("click", () => addElement("text"));
+  $("btnAddQr").addEventListener("click", () => addElement("qr"));
+  $("btnAddImage").addEventListener("click", () => addElement("image"));
 
   $("btnDupBlock").addEventListener("click", () => {
     if (state.text_blocks.length >= 32) return;
@@ -728,7 +836,9 @@ function bindEvents() {
       setNotice(res.error || "排版失败", true);
       return;
     }
-    state.text_blocks = res.text_blocks;
+    state.text_blocks = res.text_blocks.map((blk, i) =>
+      normalizeBlock({ ...blk, image_name: state.text_blocks[i]?.image_name || "" })
+    );
     syncUiFromState();
     scheduleRender(true);
   };
@@ -741,7 +851,7 @@ function bindEvents() {
     const total = (horizontal ? maxW : maxH) - 2 * m;
     const cell = Math.floor((total - gap * (count - 1)) / count);
     if (cell < 8) {
-      setNotice("这个方向放不下所有文字块，请增加标签长度或减少文字块。", true);
+      setNotice("这个方向放不下所有元素，请增加标签长度或减少元素。", true);
       return;
     }
     state.text_blocks.forEach((b, idx) => {
@@ -759,12 +869,8 @@ function bindEvents() {
   $("btnSpaceV").addEventListener("click", () => arrangeBlocks(false));
 
   $("qrData").addEventListener("input", (e) => {
-    state.qr_data = e.target.value;
-    scheduleRender();
-  });
-
-  $("qrCaption").addEventListener("input", (e) => {
-    state.qr_caption = e.target.value;
+    currentBlock().qr_data = e.target.value;
+    syncUiFromState();
     scheduleRender();
   });
 
@@ -773,45 +879,49 @@ function bindEvents() {
     const file = e.target.files?.[0];
     if (!file || !bridge) return;
     const bytes = new Uint8Array(await file.arrayBuffer());
-    state.image_path = bridge.register_image(file.name, bytes);
-    state.image_name = file.name;
+    const b = currentBlock();
+    b.image_path = bridge.register_image(file.name, bytes);
+    b.image_name = file.name;
+    e.target.value = "";
     syncUiFromState();
     scheduleRender(true);
   });
 
   $("btnClearImage").addEventListener("click", () => {
-    state.image_path = "";
-    state.image_name = "";
+    const b = currentBlock();
+    b.image_path = "";
+    b.image_name = "";
     syncUiFromState();
     scheduleRender(true);
   });
 
   $("threshold").addEventListener("input", (e) => {
-    state.threshold = parseInt(e.target.value, 10) || 160;
-    $("thresholdVal").textContent = String(state.threshold);
+    const v = parseInt(e.target.value, 10) || 160;
+    currentBlock().threshold = v;
+    $("thresholdVal").textContent = String(v);
     scheduleRender();
   });
 
   $("ditherCheck").addEventListener("change", (e) => {
-    state.dither = e.target.checked;
+    currentBlock().dither = e.target.checked;
     scheduleRender(true);
   });
 
   document.querySelectorAll(".preset-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
-      state.mode = "text";
       state.length_mm = parseInt(btn.dataset.len, 10) || 40;
       const m = state.margin_dots;
       const { w: maxW, h: maxH } = canvasSize();
       state.text_blocks = [
-        {
+        normalizeBlock({
           ...currentBlock(),
+          kind: "text",
           text: btn.dataset.text,
           x_dots: m,
           y_dots: m,
           width_dots: maxW - 2 * m,
           height_dots: maxH - 2 * m,
-        },
+        }),
       ];
       state.active_block = 0;
       syncUiFromState();
@@ -864,35 +974,10 @@ function bindEvents() {
     try {
       const data = JSON.parse(await file.text());
       const sp = data.spec || data;
-      state.mode = sp.mode || "text";
       state.length_mm = sp.length_mm || 40;
       state.margin_dots = sp.margin_dots ?? 6;
-      state.qr_data = sp.qr_data || "";
-      state.qr_caption = sp.qr_caption || "";
-      state.threshold = sp.threshold ?? 160;
-      state.dither = Boolean(sp.dither);
       state.vertical = Boolean(sp.vertical);
-      if (Array.isArray(sp.text_blocks) && sp.text_blocks.length > 0) {
-        state.text_blocks = sp.text_blocks;
-      } else {
-        const m = state.margin_dots;
-        const { w: maxW, h: maxH } = canvasSize();
-        state.text_blocks = [
-          {
-            text: sp.text || "",
-            x_dots: m,
-            y_dots: m,
-            width_dots: maxW - 2 * m,
-            height_dots: maxH - 2 * m,
-            font_family: sp.font_family || "微软雅黑",
-            font_px: sp.font_px || 32,
-            bold: sp.bold ?? true,
-            align: sp.align || "center",
-            autofit: sp.autofit ?? true,
-            valign: "center",
-          },
-        ];
-      }
+      state.text_blocks = migrateLegacySpecToBlocks(sp);
       state.active_block = 0;
       clampBlocks();
       syncUiFromState();

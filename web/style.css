@@ -309,6 +309,12 @@ input[type="number"] { width: 76px; }
   border-color: #c3e3d9;
 }
 
+.element-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
 .tab-panel { display: none; }
 .tab-panel.active { display: flex; flex-direction: column; gap: 10px; }
 

@@ -62,12 +62,36 @@ def align_blocks(blocks: list[TextBlock], edge: str) -> list[TextBlock]:
 
 
 def uniform_font(spec: LabelSpec, active: int) -> list[TextBlock]:
-    """Apply the selected style with one common *printed* size, including multiline labels."""
+    """Apply the selected style with one common *printed* size across text elements."""
     source = spec.text_blocks[active]
-    blocks = [replace(b, font_family=source.font_family, font_px=source.font_px,
-                      bold=source.bold, autofit=source.autofit) for b in spec.text_blocks]
-    if not any(b.text.strip() for b in blocks):
+    if source.kind != "text":
+        text_candidates = [b for b in spec.text_blocks if b.kind == "text"]
+        if not text_candidates:
+            return [replace(b) for b in spec.text_blocks]
+        source = text_candidates[0]
+    blocks = [
+        replace(
+            b,
+            font_family=source.font_family,
+            font_px=source.font_px,
+            bold=source.bold,
+            autofit=source.autofit,
+        )
+        if b.kind == "text"
+        else replace(b)
+        for b in spec.text_blocks
+    ]
+    if not any(b.kind == "text" and b.text.strip() for b in blocks):
         return blocks
     measured = render_label(replace(spec, text_blocks=blocks))
-    common = min(px for px in measured.block_font_sizes if px)
-    return [replace(b, font_px=common) for b in blocks]
+    sizes = [
+        px for b, px in zip(blocks, measured.block_font_sizes)
+        if b.kind == "text" and px
+    ]
+    if not sizes:
+        return blocks
+    common = min(sizes)
+    return [
+        replace(b, font_px=common) if b.kind == "text" else b
+        for b in blocks
+    ]
