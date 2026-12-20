@@ -791,8 +791,8 @@ function bindEvents() {
       normalizeBlock({
         ...old,
         kind,
-        text: kind === "text" ? "新文字" : old.text,
-        qr_data: kind === "qr" ? "https://mi.com" : old.qr_data,
+        text: kind === "text" ? "新文字" : "",
+        qr_data: kind === "qr" ? "https://mi.com" : "",
         image_path: "",
         image_name: "",
         x_dots: state.vertical ? m : Math.min(old.x_dots + 12, Math.max(0, maxW - newW)),
@@ -1096,8 +1096,9 @@ await micropip.install("qrcode")
       ["printer_backend.py", "../printer_backend.py"],
       ["bridge.py", "./bridge.py"],
     ];
+    const cacheBust = `v=${Date.now()}`;
     for (const [dest, url] of files) {
-      const resp = await fetch(url);
+      const resp = await fetch(`${url}?${cacheBust}`, { cache: "no-store" });
       if (!resp.ok) throw new Error(`无法加载 ${url} (HTTP ${resp.status})`);
       pyodide.FS.writeFile(dest, await resp.text());
     }
