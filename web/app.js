@@ -1096,9 +1096,8 @@ await micropip.install("qrcode")
       ["printer_backend.py", "../printer_backend.py"],
       ["bridge.py", "./bridge.py"],
     ];
-    const cacheBust = `v=${Date.now()}`;
     for (const [dest, url] of files) {
-      const resp = await fetch(`${url}?${cacheBust}`, { cache: "no-store" });
+      const resp = await fetch(url);
       if (!resp.ok) throw new Error(`无法加载 ${url} (HTTP ${resp.status})`);
       pyodide.FS.writeFile(dest, await resp.text());
     }
