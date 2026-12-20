@@ -456,16 +456,14 @@ input[type="number"] { width: 76px; }
   display: inline-flex;
 }
 
-.tpl-del {
+.tpl-del,
+.tpl-export {
   position: absolute;
-  top: -6px;
-  right: -6px;
   width: 16px;
   height: 16px;
   padding: 0;
   border: none;
   border-radius: 999px;
-  background: var(--danger);
   color: #ffffff;
   font-size: 11px;
   line-height: 1;
@@ -476,7 +474,20 @@ input[type="number"] { width: 76px; }
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22);
 }
 
-.tpl-list.managing .tpl-del {
+.tpl-del {
+  top: -6px;
+  right: -6px;
+  background: var(--danger);
+}
+
+.tpl-export {
+  bottom: -6px;
+  left: -6px;
+  background: var(--primary);
+}
+
+.tpl-list.managing .tpl-del,
+.tpl-list.managing .tpl-export {
   display: inline-flex;
 }
 

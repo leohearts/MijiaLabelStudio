@@ -295,7 +295,29 @@ function renderQuickTemplates() {
       renderQuickTemplates();
     });
 
-    wrap.append(btn, del);
+    const exp = document.createElement("button");
+    exp.className = "tpl-export";
+    exp.type = "button";
+    exp.textContent = "↓";
+    exp.title = `导出模板：${tpl.name}`;
+    exp.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const payload = {
+        format: "mijia-label-studio",
+        version: 3,
+        spec: tpl.spec,
+        gap_dots: 4,
+      };
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      const safeName = (tpl.name || "label").replace(/[\\/:*?"<>|]/g, "_");
+      a.download = `${safeName}.mlabel`;
+      a.click();
+      setNotice(`已导出模板：${safeName}.mlabel`);
+    });
+
+    wrap.append(btn, del, exp);
     container.appendChild(wrap);
   });
 }
