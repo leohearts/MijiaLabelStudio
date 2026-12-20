@@ -341,6 +341,74 @@ function buildSpec() {
   };
 }
 
+function formatLayerLabel(blk, idx) {
+  const kind = blk.kind || "text";
+  if (kind === "qr") {
+    const preview = (blk.qr_data || "空白").slice(0, 14);
+    return `二维码 ${idx + 1} · ${preview}`;
+  }
+  if (kind === "image") {
+    const preview = (blk.image_name || "未选择").slice(0, 14);
+    return `图片 ${idx + 1} · ${preview}`;
+  }
+  const preview = ((blk.text || "").split("\n")[0] || "空白").slice(0, 12);
+  return `文字 ${idx + 1} · ${preview}`;
+}
+
+let layerDragState = null;
+
+function closeLayerMenu() {
+  $("layerMenu")?.classList.add("hidden");
+}
+
+function renderLayerDropdown() {
+  const list = $("layerList");
+  const triggerText = $("layerTriggerText");
+  if (!list || !triggerText) return;
+
+  const activeBlk = currentBlock();
+  triggerText.textContent = activeBlk ? formatLayerLabel(activeBlk, state.active_block) : "无元素";
+
+  list.innerHTML = "";
+  state.text_blocks.forEach((blk, idx) => {
+    const item = document.createElement("div");
+    item.className = "layer-item" + (idx === state.active_block ? " active" : "");
+    item.dataset.idx = String(idx);
+
+    const handle = document.createElement("span");
+    handle.className = "layer-handle";
+    handle.textContent = "⋮⋮";
+    handle.title = "拖动调整图层顺序";
+    handle.addEventListener("pointerdown", (e) => {
+      if (state.text_blocks.length <= 1) return;
+      e.preventDefault();
+      e.stopPropagation();
+      list.setPointerCapture(e.pointerId);
+      const curIdx = [...list.children].indexOf(item);
+      layerDragState = { idx: curIdx, item, pointerId: e.pointerId };
+      item.classList.add("dragging");
+    });
+
+    const label = document.createElement("span");
+    label.className = "layer-label";
+    label.textContent = formatLayerLabel(blk, idx);
+
+    item.addEventListener("click", () => {
+      if (layerDragState) return;
+      const curIdx = [...list.children].indexOf(item);
+      if (curIdx >= 0 && curIdx < state.text_blocks.length) {
+        state.active_block = curIdx;
+        closeLayerMenu();
+        syncUiFromState();
+        drawCanvas();
+      }
+    });
+
+    item.append(handle, label);
+    list.appendChild(item);
+  });
+}
+
 function syncUiFromState() {
   $("lengthMm").value = state.length_mm;
   $("marginDots").value = state.margin_dots;
@@ -358,25 +426,7 @@ function syncUiFromState() {
   $("blockW").max = String(cw);
   $("blockH").max = String(ch);
 
-  const sel = $("blockSelector");
-  sel.innerHTML = "";
-  state.text_blocks.forEach((blk, idx) => {
-    const opt = document.createElement("option");
-    opt.value = String(idx);
-    const kind = blk.kind || "text";
-    if (kind === "qr") {
-      const preview = (blk.qr_data || "空白").slice(0, 14);
-      opt.textContent = `二维码 ${idx + 1} · ${preview}`;
-    } else if (kind === "image") {
-      const preview = (blk.image_name || "未选择").slice(0, 14);
-      opt.textContent = `图片 ${idx + 1} · ${preview}`;
-    } else {
-      const preview = ((blk.text || "").split("\n")[0] || "空白").slice(0, 12);
-      opt.textContent = `文字 ${idx + 1} · ${preview}`;
-    }
-    sel.appendChild(opt);
-  });
-  sel.value = String(state.active_block);
+  renderLayerDropdown();
 
   const b = currentBlock();
   const kind = b.kind || "text";
@@ -946,11 +996,73 @@ function bindEvents() {
     scheduleRender(true);
   });
 
-  $("blockSelector").addEventListener("change", (e) => {
-    state.active_block = parseInt(e.target.value, 10) || 0;
-    syncUiFromState();
-    drawCanvas();
+  $("layerTrigger").addEventListener("click", (e) => {
+    e.stopPropagation();
+    $("layerMenu").classList.toggle("hidden");
   });
+
+  document.addEventListener("click", (e) => {
+    const dd = $("layerDropdown");
+    if (dd && !dd.contains(e.target)) {
+      closeLayerMenu();
+    }
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") closeLayerMenu();
+  });
+
+  const layerList = $("layerList");
+  layerList.addEventListener("pointermove", (e) => {
+    if (!layerDragState) return;
+    const children = [...layerList.children];
+    let targetIdx = layerDragState.idx;
+    for (let i = 0; i < children.length; i++) {
+      const rect = children[i].getBoundingClientRect();
+      if (e.clientY < rect.top + rect.height / 2) {
+        targetIdx = i;
+        break;
+      }
+      targetIdx = i;
+    }
+    if (targetIdx === layerDragState.idx) return;
+
+    const activeRef = state.text_blocks[state.active_block];
+    const [moved] = state.text_blocks.splice(layerDragState.idx, 1);
+    state.text_blocks.splice(targetIdx, 0, moved);
+    state.active_block = Math.max(0, state.text_blocks.indexOf(activeRef));
+
+    const draggedEl = layerDragState.item;
+    if (targetIdx > layerDragState.idx) {
+      layerList.insertBefore(draggedEl, children[targetIdx].nextSibling);
+    } else {
+      layerList.insertBefore(draggedEl, children[targetIdx]);
+    }
+    layerDragState.idx = targetIdx;
+
+    [...layerList.children].forEach((el, i) => {
+      el.dataset.idx = String(i);
+      el.classList.toggle("active", i === state.active_block);
+      const lbl = el.querySelector(".layer-label");
+      if (lbl && state.text_blocks[i]) {
+        lbl.textContent = formatLayerLabel(state.text_blocks[i], i);
+      }
+    });
+    const activeBlk = currentBlock();
+    if (activeBlk) {
+      $("layerTriggerText").textContent = formatLayerLabel(activeBlk, state.active_block);
+    }
+    scheduleRender(true);
+  });
+
+  const endLayerDrag = () => {
+    if (!layerDragState) return;
+    layerDragState.item.classList.remove("dragging");
+    layerDragState = null;
+    syncUiFromState();
+  };
+  layerList.addEventListener("pointerup", endLayerDrag);
+  layerList.addEventListener("pointercancel", endLayerDrag);
 
   $("textInput").addEventListener("input", (e) => {
     currentBlock().text = e.target.value;

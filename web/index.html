@@ -106,7 +106,16 @@
 
         <div class="element-editor">
           <div class="row">
-            <select id="blockSelector"></select>
+            <div id="layerDropdown" class="layer-dropdown">
+              <button id="layerTrigger" type="button" class="layer-trigger">
+                <span id="layerTriggerText">文字 1 · 米家标签</span>
+                <span class="layer-caret">▾</span>
+              </button>
+              <div id="layerMenu" class="layer-menu hidden">
+                <div class="layer-menu-head">拖动 ⋮⋮ 调整图层（下方元素盖在上方）</div>
+                <div id="layerList" class="layer-list"></div>
+              </div>
+            </div>
             <button id="btnAddBlock" class="btn chip">+ 添加文字</button>
             <button id="btnAddQr" class="btn chip">+ 添加二维码</button>
             <button id="btnAddImage" class="btn chip">+ 添加图片</button>

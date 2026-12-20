@@ -585,6 +585,7 @@ def _draw_qr_in_box(
     x0 = left + (avail_w - qr_size) // 2
     y0 = top + (avail_h - qr_size) // 2
     draw = ImageDraw.Draw(canvas)
+    draw.rectangle((x0, y0, x0 + qr_size - 1, y0 + qr_size - 1), fill=1)
     for row, values in enumerate(matrix):
         for column, black in enumerate(values):
             if black:
@@ -950,8 +951,7 @@ def render_display_preview(
             else:
                 patch = result.image.crop((bx, by, bx + bw, by + bh)).convert("L")
                 enlarged = patch.resize((bw * scale, bh * scale), Image.Resampling.NEAREST)
-                mask = ImageChops.invert(enlarged)
-                display.paste(0, (bx * scale, by * scale), mask)
+                display.paste(enlarged, (bx * scale, by * scale))
     else:
         if result.effective_font_px <= 0:
             raise ValueError("result 缺少文字布局信息")
