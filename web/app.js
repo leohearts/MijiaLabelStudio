@@ -361,6 +361,45 @@ function closeLayerMenu() {
   $("layerMenu")?.classList.add("hidden");
 }
 
+function positionLayerMenu() {
+  const menu = $("layerMenu");
+  const trigger = $("layerTrigger");
+  if (!menu || !trigger || menu.classList.contains("hidden")) return;
+
+  const rect = trigger.getBoundingClientRect();
+  const vh = window.innerHeight;
+  const vw = window.innerWidth;
+  const pad = 8;
+  const gap = 4;
+  const maxMenuH = 300;
+
+  // Measure natural content height while keeping menu fixed inside viewport
+  menu.style.maxHeight = `${maxMenuH}px`;
+  menu.style.top = "";
+  menu.style.bottom = "";
+  const naturalH = Math.min(maxMenuH, menu.scrollHeight || maxMenuH);
+  const menuW = Math.max(250, Math.min(320, vw - pad * 2, menu.offsetWidth || 260));
+
+  const spaceBelow = vh - rect.bottom - pad - gap;
+  const spaceAbove = rect.top - pad - gap;
+  const openAbove = spaceBelow < naturalH && spaceAbove > spaceBelow;
+
+  if (openAbove) {
+    menu.classList.add("drop-up");
+    menu.style.top = "auto";
+    menu.style.bottom = `${Math.max(pad, vh - rect.top + gap)}px`;
+    menu.style.maxHeight = `${Math.max(120, Math.min(maxMenuH, spaceAbove))}px`;
+  } else {
+    menu.classList.remove("drop-up");
+    menu.style.bottom = "auto";
+    menu.style.top = `${Math.min(vh - 120 - pad, rect.bottom + gap)}px`;
+    menu.style.maxHeight = `${Math.max(120, Math.min(maxMenuH, spaceBelow))}px`;
+  }
+
+  const left = Math.max(pad, Math.min(rect.left, vw - menuW - pad));
+  menu.style.left = `${left}px`;
+}
+
 function renderLayerDropdown() {
   const list = $("layerList");
   const triggerText = $("layerTriggerText");
@@ -385,8 +424,14 @@ function renderLayerDropdown() {
       e.stopPropagation();
       list.setPointerCapture(e.pointerId);
       const curIdx = [...list.children].indexOf(item);
-      layerDragState = { idx: curIdx, item, pointerId: e.pointerId };
+      layerDragState = {
+        idx: curIdx,
+        item,
+        pointerId: e.pointerId,
+        anchorY: e.clientY,
+      };
       item.classList.add("dragging");
+      item.style.transform = "translateY(0px) scale(1.01)";
     });
 
     const label = document.createElement("span");
@@ -407,6 +452,7 @@ function renderLayerDropdown() {
     item.append(handle, label);
     list.appendChild(item);
   });
+  positionLayerMenu();
 }
 
 function syncUiFromState() {
@@ -998,8 +1044,22 @@ function bindEvents() {
 
   $("layerTrigger").addEventListener("click", (e) => {
     e.stopPropagation();
-    $("layerMenu").classList.toggle("hidden");
+    const menu = $("layerMenu");
+    const willOpen = menu.classList.contains("hidden");
+    menu.classList.toggle("hidden", !willOpen);
+    if (willOpen) {
+      positionLayerMenu();
+    }
   });
+
+  window.addEventListener("resize", positionLayerMenu);
+  window.addEventListener(
+    "scroll",
+    (e) => {
+      if (e.target !== $("layerList")) positionLayerMenu();
+    },
+    true
+  );
 
   document.addEventListener("click", (e) => {
     const dd = $("layerDropdown");
@@ -1015,24 +1075,38 @@ function bindEvents() {
   const layerList = $("layerList");
   layerList.addEventListener("pointermove", (e) => {
     if (!layerDragState) return;
+    const draggedEl = layerDragState.item;
+    const dy = e.clientY - layerDragState.anchorY;
+    draggedEl.style.transform = `translateY(${dy}px) scale(1.01)`;
+
     const children = [...layerList.children];
     let targetIdx = layerDragState.idx;
     for (let i = 0; i < children.length; i++) {
+      if (children[i] === draggedEl) continue;
       const rect = children[i].getBoundingClientRect();
-      if (e.clientY < rect.top + rect.height / 2) {
+      const mid = rect.top + rect.height / 2;
+      if (i < layerDragState.idx && e.clientY < mid) {
         targetIdx = i;
         break;
       }
-      targetIdx = i;
+      if (i > layerDragState.idx && e.clientY > mid) {
+        targetIdx = i;
+      }
     }
     if (targetIdx === layerDragState.idx) return;
+
+    // FLIP: capture positions before DOM reorder
+    const beforeRects = new Map();
+    children.forEach((el) => {
+      beforeRects.set(el, el.getBoundingClientRect().top);
+    });
+    const draggedBeforeTop = draggedEl.getBoundingClientRect().top - dy;
 
     const activeRef = state.text_blocks[state.active_block];
     const [moved] = state.text_blocks.splice(layerDragState.idx, 1);
     state.text_blocks.splice(targetIdx, 0, moved);
     state.active_block = Math.max(0, state.text_blocks.indexOf(activeRef));
 
-    const draggedEl = layerDragState.item;
     if (targetIdx > layerDragState.idx) {
       layerList.insertBefore(draggedEl, children[targetIdx].nextSibling);
     } else {
@@ -1040,6 +1114,13 @@ function bindEvents() {
     }
     layerDragState.idx = targetIdx;
 
+    // Keep dragged row smoothly pinned under cursor after its layout slot shifts
+    const draggedAfterTop = draggedEl.getBoundingClientRect().top - dy;
+    layerDragState.anchorY += draggedAfterTop - draggedBeforeTop;
+    const newDy = e.clientY - layerDragState.anchorY;
+    draggedEl.style.transform = `translateY(${newDy}px) scale(1.01)`;
+
+    // Animate displaced siblings smoothly into their new slots
     [...layerList.children].forEach((el, i) => {
       el.dataset.idx = String(i);
       el.classList.toggle("active", i === state.active_block);
@@ -1047,7 +1128,20 @@ function bindEvents() {
       if (lbl && state.text_blocks[i]) {
         lbl.textContent = formatLayerLabel(state.text_blocks[i], i);
       }
+      if (el === draggedEl) return;
+      const prevTop = beforeRects.get(el);
+      const nextTop = el.getBoundingClientRect().top;
+      const delta = prevTop - nextTop;
+      if (delta !== 0) {
+        el.style.transition = "none";
+        el.style.transform = `translateY(${delta}px)`;
+        // Force reflow
+        el.offsetHeight;
+        el.style.transition = "transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1)";
+        el.style.transform = "translateY(0px)";
+      }
     });
+
     const activeBlk = currentBlock();
     if (activeBlk) {
       $("layerTriggerText").textContent = formatLayerLabel(activeBlk, state.active_block);
@@ -1057,9 +1151,16 @@ function bindEvents() {
 
   const endLayerDrag = () => {
     if (!layerDragState) return;
-    layerDragState.item.classList.remove("dragging");
+    const draggedEl = layerDragState.item;
     layerDragState = null;
-    syncUiFromState();
+    draggedEl.style.transition = "transform 150ms cubic-bezier(0.2, 0.8, 0.2, 1)";
+    draggedEl.style.transform = "translateY(0px) scale(1)";
+    setTimeout(() => {
+      draggedEl.classList.remove("dragging");
+      draggedEl.style.transition = "";
+      draggedEl.style.transform = "";
+      syncUiFromState();
+    }, 155);
   };
   layerList.addEventListener("pointerup", endLayerDrag);
   layerList.addEventListener("pointercancel", endLayerDrag);
