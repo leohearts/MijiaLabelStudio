@@ -24,7 +24,14 @@ from PySide6.QtWidgets import (
     QFileDialog, QMessageBox, QProgressBar, QSizePolicy,
 )
 
-from label_renderer import DOTS_PER_MM, LabelSpec, TextBlock, render_label, render_display_preview
+from label_renderer import (
+    DOTS_PER_MM,
+    LabelSpec,
+    TextBlock,
+    available_font_families,
+    render_display_preview,
+    render_label,
+)
 from block_layout import LayoutOverflow, align_blocks, space_blocks, uniform_font
 
 VERSION = "1.2.0"
@@ -531,8 +538,11 @@ class MainWindow(QMainWindow):
         tl.addWidget(self.text)
         typography = QHBoxLayout()
         self.font = QComboBox()
-        self.font.addItems(["微软雅黑", "黑体", "宋体", "Arial"])
+        families = available_font_families()
+        self.font.addItems(families)
         self.font.setFixedWidth(122)
+        if len(families) > 4:
+            self.font.view().setMinimumWidth(240)
         typography.addWidget(self.font)
         typography.addWidget(QLabel("字号"))
         self.font_size = QSpinBox()

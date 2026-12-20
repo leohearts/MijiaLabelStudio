@@ -8,9 +8,12 @@ pixels represented by one bits and the most significant bit sent first.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 import os
 import re
+import subprocess
+import sys
 from typing import Callable
 
 import qrcode
@@ -31,6 +34,43 @@ _FONT_CANDIDATES: dict[str, tuple[str, ...]] = {
     "宋体": ("simsun.ttc", "msyh.ttc"),
     "Arial": ("arialbd.ttf", "arial.ttf", "msyh.ttc"),
 }
+
+_LINUX_FONT_PATTERNS: dict[str, tuple[tuple[str, ...], str, bool]] = {
+    "微软雅黑": (
+        ("Microsoft YaHei", "Noto Sans CJK SC", "Source Han Sans CN", "WenQuanYi Micro Hei", "Sarasa Gothic SC"),
+        "sans-serif",
+        True,
+    ),
+    "黑体": (
+        ("SimHei", "Source Han Sans CN", "Noto Sans CJK SC", "WenQuanYi Zen Hei", "WenQuanYi Micro Hei"),
+        "sans-serif",
+        True,
+    ),
+    "宋体": (
+        ("SimSun", "Noto Serif CJK SC", "Source Han Serif CN", "AR PL UMing CN", "AR PL SungtiL GB"),
+        "serif",
+        True,
+    ),
+    "Arial": (
+        ("Arial", "Liberation Sans", "Noto Sans", "DejaVu Sans"),
+        "sans-serif",
+        False,
+    ),
+}
+
+_LINUX_FONT_FALLBACKS: tuple[str, ...] = (
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc",
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/noto-cjk/NotoSansCJK-Bold.ttc",
+    "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/google-noto-sans-cjk-vf-fonts/NotoSansCJK-VF.ttc",
+    "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
+    "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+    "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+    "/usr/share/fonts/liberation-sans-fonts/LiberationSans-Regular.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf",
+)
 
 
 @dataclass(slots=True)
@@ -114,7 +154,7 @@ def _validate(spec: LabelSpec) -> None:
     _plain_bool(spec.autofit, "autofit")
     _plain_bool(spec.dither, "dither")
     _plain_bool(spec.vertical, "vertical")
-    if spec.font_family not in _FONT_CANDIDATES:
+    if not _is_supported_font_family(spec.font_family):
         raise ValueError("font_family 必须是 微软雅黑、黑体、宋体 或 Arial")
     if spec.align not in {"left", "center", "right"}:
         raise ValueError("align 必须是 left、center 或 right")
@@ -157,7 +197,7 @@ def _validate(spec: LabelSpec) -> None:
         _plain_int(block.font_px, f"第 {index} 个文字块的 font_px", 8, 72)
         _plain_bool(block.bold, f"第 {index} 个文字块的 bold")
         _plain_bool(block.autofit, f"第 {index} 个文字块的 autofit")
-        if block.font_family not in _FONT_CANDIDATES:
+        if not _is_supported_font_family(block.font_family):
             raise ValueError(f"第 {index} 个文字块的字体不受支持")
         if block.align not in {"left", "center", "right"}:
             raise ValueError(f"第 {index} 个文字块的 align 无效")
@@ -176,7 +216,135 @@ def _validate(spec: LabelSpec) -> None:
         raise ValueError("至少一个文字块必须包含非空白文字")
 
 
-def _font_path(family: str, bold: bool) -> Path:
+def _escape_fc_pattern(name: str) -> str:
+    return (
+        name.replace("\\", "\\\\")
+        .replace(":", "\\:")
+        .replace(",", "\\,")
+        .replace("-", "\\-")
+    )
+
+
+@lru_cache(maxsize=1)
+def _linux_font_families() -> tuple[tuple[str, ...], frozenset[str]]:
+    try:
+        completed = subprocess.run(
+            ["fc-list", ":scalable=true", "--format=%{family}\n"],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=3,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return (), frozenset()
+    if completed.returncode != 0:
+        return (), frozenset()
+    display_names: set[str] = set()
+    all_names: set[str] = set()
+    for line in completed.stdout.splitlines():
+        aliases = [part.strip() for part in line.split(",") if part.strip()]
+        if not aliases:
+            continue
+        all_names.update(aliases)
+        preferred = next(
+            (name for name in aliases if any("\u4e00" <= ch <= "\u9fff" for ch in name)),
+            aliases[0],
+        )
+        if preferred not in _FONT_CANDIDATES:
+            display_names.add(preferred)
+    return tuple(sorted(display_names, key=str.casefold)), frozenset(all_names)
+
+
+def available_font_families() -> list[str]:
+    families = list(_FONT_CANDIDATES)
+    if sys.platform.startswith("linux"):
+        families.extend(_linux_font_families()[0])
+    return families
+
+
+def _is_supported_font_family(family: object) -> bool:
+    if not isinstance(family, str) or not family or "\x00" in family:
+        return False
+    if family in _FONT_CANDIDATES:
+        return True
+    if sys.platform.startswith("linux"):
+        return family in _linux_font_families()[1]
+    return False
+
+
+def _fc_match_query(pattern: str, sort: bool = False) -> list[tuple[Path, int, str]]:
+    cmd = ["fc-match"]
+    if sort:
+        cmd.append("-s")
+    cmd.extend(["-f", "%{file}\t%{index}\t%{lang}\n", pattern])
+    try:
+        completed = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=2,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return []
+    if completed.returncode != 0:
+        return []
+    matches: list[tuple[Path, int, str]] = []
+    for line in completed.stdout.splitlines():
+        parts = line.split("\t", 2)
+        if len(parts) < 2 or not parts[0]:
+            continue
+        candidate = Path(parts[0])
+        if not candidate.is_file():
+            continue
+        try:
+            index = int(parts[1])
+        except ValueError:
+            index = 0
+        lang = parts[2] if len(parts) > 2 else ""
+        matches.append((candidate, index, lang))
+    return matches
+
+
+def _has_zh_lang(lang: str) -> bool:
+    return any(tag.startswith("zh") for tag in lang.split("|"))
+
+
+@lru_cache(maxsize=64)
+def _linux_font_face(family: str, bold: bool) -> tuple[Path, int]:
+    weight = "bold" if bold else "regular"
+    if family in _LINUX_FONT_PATTERNS:
+        preferred, generic, require_cjk = _LINUX_FONT_PATTERNS[family]
+        lang_suffix = ":lang=zh-cn" if require_cjk else ""
+        for name in preferred:
+            for candidate, index, lang in _fc_match_query(
+                f"{_escape_fc_pattern(name)}:weight={weight}{lang_suffix}"
+            ):
+                if not require_cjk or _has_zh_lang(lang):
+                    return candidate, index
+        generic_matches = _fc_match_query(f"{generic}:weight={weight}{lang_suffix}", sort=True)
+        if require_cjk:
+            for candidate, index, lang in generic_matches:
+                if _has_zh_lang(lang):
+                    return candidate, index
+        if generic_matches:
+            candidate, index, _ = generic_matches[0]
+            return candidate, index
+    else:
+        direct_matches = _fc_match_query(f"{_escape_fc_pattern(family)}:weight={weight}")
+        if direct_matches:
+            candidate, index, _ = direct_matches[0]
+            return candidate, index
+    for fallback in _LINUX_FONT_FALLBACKS:
+        candidate = Path(fallback)
+        if candidate.is_file():
+            return candidate, 0
+    raise ValueError("未找到可用的 Linux 字体")
+
+
+def _font_face(family: str, bold: bool) -> tuple[Path, int]:
+    if sys.platform.startswith("linux"):
+        return _linux_font_face(family, bold)
     names = list(_FONT_CANDIDATES[family])
     if not bold and family == "微软雅黑":
         names = ["msyh.ttc", "msyhbd.ttc"]
@@ -187,12 +355,16 @@ def _font_path(family: str, bold: bool) -> Path:
     for name in names:
         candidate = fonts / name
         if candidate.is_file():
-            return candidate
+            return candidate, 0
     for fallback in ("msyh.ttc", "simhei.ttf", "simsun.ttc", "arial.ttf"):
         candidate = fonts / fallback
         if candidate.is_file():
-            return candidate
+            return candidate, 0
     raise ValueError("未找到可用的 Windows 字体")
+
+
+def _font_path(family: str, bold: bool) -> Path:
+    return _font_face(family, bold)[0]
 
 
 def _font_loader(spec: LabelSpec | TextBlock, text: str = "") -> Callable[[int], ImageFont.FreeTypeFont]:
@@ -201,11 +373,11 @@ def _font_loader(spec: LabelSpec | TextBlock, text: str = "") -> Callable[[int],
     # Unicode UI font for non-ASCII content instead of drawing missing-glyph boxes.
     if family == "Arial" and any(ord(character) > 127 for character in text):
         family = "微软雅黑"
-    path = _font_path(family, spec.bold)
+    path, index = _font_face(family, spec.bold)
 
     def load(size: int) -> ImageFont.FreeTypeFont:
         try:
-            return ImageFont.truetype(str(path), size=size)
+            return ImageFont.truetype(str(path), size=size, index=index)
         except OSError as exc:
             raise ValueError("字体加载失败") from exc
 
