@@ -359,6 +359,7 @@ class MainWindow(QMainWindow):
         self.closing = False
         self.restoring = True
         self.last_address = ""
+        self.last_device_name = ""
         self.bridge = None
         self.text_blocks = [self._legacy_block(LabelSpec())]
         self.active_block = 0
@@ -1097,17 +1098,36 @@ class MainWindow(QMainWindow):
             return
         try:
             atomic_json(self.data_dir/"draft.json", {"spec": asdict(self.spec()), "last_address": self.last_address,
+                                                     "last_device_name": self.last_device_name,
                                                      "gap_dots": self._gap_dots()})
         except OSError:
             LOG.exception("Could not save draft")
+
+    def _show_saved_device(self):
+        if not self.last_address:
+            return
+        self.devices.clear()
+        name = self.last_device_name or "上次连接的打印机"
+        item = QListWidgetItem(f"{name}（已保存）\n{self.last_address}")
+        item.setData(
+            Qt.ItemDataRole.UserRole,
+            {"address": self.last_address, "name": self.last_device_name or "米家标签打印机", "saved": True},
+        )
+        self.devices.addItem(item)
+        self.devices.setCurrentItem(item)
+        self.device_hint.setText("已载入上次连接的设备，可直接点击连接，或重新搜索。")
+        self._enable_controls()
 
     def _restore(self):
         path = self.data_dir/"draft.json"
         try:
             if path.exists() and path.stat().st_size < 2_000_000:
                 saved = json.loads(path.read_text(encoding="utf-8"))
+                self.last_address = str(saved.get("last_address", "")).strip()[:128]
+                self.last_device_name = str(saved.get("last_device_name", "")).strip()[:128]
+                if self.last_address:
+                    self._show_saved_device()
                 spec = spec_from_dict(saved["spec"])
-                self.last_address = str(saved.get("last_address", ""))[:128]
                 self.apply_spec(spec, self._read_gap(saved))
         except Exception:
             LOG.info("Draft was not restored", exc_info=True)
@@ -1195,8 +1215,11 @@ class MainWindow(QMainWindow):
         condition = "、".join(faults) or ("正在打印" if state.get("printing") else ("就绪" if state.get("status_known") else "等待读取状态"))
         self.battery.setText(f"电量 {battery}    ·    {condition}" if connected else "电量 —    ·    状态待连接")
         if connected:
-            self.last_address = str(state.get("address", ""))
-            self.device_hint.setText(state.get("name") or "MJBQDYJ1-WC")
+            self.last_address = str(state.get("address", "")).strip()[:128]
+            name = str(state.get("name") or "").strip()[:128]
+            if name:
+                self.last_device_name = name
+            self.device_hint.setText(self.last_device_name or "MJBQDYJ1-WC")
         self._enable_controls()
 
     def _operation_done(self, operation, result):
@@ -1250,6 +1273,8 @@ class MainWindow(QMainWindow):
         self.progress_bar.hide()
         self._notice(message, True)
         if operation == "scan":
+            if self.last_address:
+                self._show_saved_device()
             self.device_hint.setText("搜索失败，请检查电脑蓝牙。")
         self._enable_controls()
         if operation == "print_raster":

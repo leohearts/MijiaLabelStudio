@@ -417,3 +417,31 @@ def test_malformed_gap_cannot_replace_label(window, tmp_path):
     with pytest.raises(ValueError, match="间距"):
         window.read_template(template)
     assert window.spec() == before
+
+
+def test_last_connected_device_survives_restart_without_scanning(application, tmp_path):
+    first = MainWindow(offline=True, data_dir=tmp_path)
+    first._operation_done("connect", {"connected": True, "address": "AA:BB:CC:DD:EE:FF", "name": "MJBQDYJ1-WC"})
+    first.close()
+
+    second = MainWindow(offline=True, data_dir=tmp_path)
+    assert second.last_address == "AA:BB:CC:DD:EE:FF"
+    assert second.last_device_name == "MJBQDYJ1-WC"
+    assert second.devices.count() == 1
+    current = second.devices.currentItem()
+    assert current is not None
+    assert current.data(Qt.ItemDataRole.UserRole)["address"] == "AA:BB:CC:DD:EE:FF"
+    assert second.connect_button.isEnabled()
+
+    calls = []
+    class DummyBridge:
+        def submit(self, operation, *args):
+            calls.append((operation, args))
+
+        def close(self):
+            pass
+
+    second.bridge = DummyBridge()
+    second.toggle_connection()
+    assert calls == [("connect", ("AA:BB:CC:DD:EE:FF",))]
+    second.close()
