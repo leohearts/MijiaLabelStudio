@@ -160,6 +160,7 @@ def pil_to_pixmap(image: Image.Image) -> QPixmap:
 class LabelPreview(QWidget):
     blockSelected = Signal(int)
     blockMoved = Signal(int, int, int)
+    blockResized = Signal(int, int, int, int, int)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -178,6 +179,7 @@ class LabelPreview(QWidget):
         self._drag_index = -1
         self._drag_start = None
         self._drag_origin = None
+        self._resize_corner = None
 
     def set_blocks(self, blocks, selected=-1, interactive=True):
         self.blocks = [
@@ -221,6 +223,25 @@ class LabelPreview(QWidget):
         x, y, width, height = self.blocks[index]
         return QRectF(target.left()+x*scale, target.top()+y*scale, width*scale, height*scale)
 
+    def _hit_corner(self, point):
+        if not self.interactive or self._image is None or not 0 <= self.selected_block < len(self.blocks):
+            return None
+        r = self.block_rect(self.selected_block)
+        tol = 7
+        for corner, cx, cy in (
+            ("nw", r.left(), r.top()),
+            ("ne", r.right(), r.top()),
+            ("sw", r.left(), r.bottom()),
+            ("se", r.right(), r.bottom()),
+        ):
+            if abs(point.x() - cx) <= tol and abs(point.y() - cy) <= tol:
+                return corner
+        return None
+
+    @staticmethod
+    def _corner_cursor(corner):
+        return Qt.CursorShape.SizeFDiagCursor if corner in ("nw", "se") else Qt.CursorShape.SizeBDiagCursor
+
     def _hit_block(self, point):
         if not self.interactive or self._image is None:
             return -1
@@ -231,12 +252,23 @@ class LabelPreview(QWidget):
 
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
+            corner = self._hit_corner(event.position())
+            if corner is not None:
+                self.setFocus(Qt.FocusReason.MouseFocusReason)
+                self._drag_index = self.selected_block
+                self._drag_start = event.position()
+                self._drag_origin = self.blocks[self.selected_block]
+                self._resize_corner = corner
+                self.setCursor(self._corner_cursor(corner))
+                event.accept()
+                return
             index = self._hit_block(event.position())
             if index >= 0:
                 self.setFocus(Qt.FocusReason.MouseFocusReason)
                 self._drag_index = index
                 self._drag_start = event.position()
                 self._drag_origin = self.blocks[index][:2]
+                self._resize_corner = None
                 self.selected_block = index
                 self.blockSelected.emit(index)
                 self.setCursor(Qt.CursorShape.ClosedHandCursor)
@@ -251,21 +283,44 @@ class LabelPreview(QWidget):
             scale = self.label_rect().width()/dots_w
             delta = event.position()-self._drag_start
             index = self._drag_index
+            dx, dy = round(delta.x()/scale), round(delta.y()/scale)
+            if self._resize_corner is not None:
+                ox, oy, ow, oh = self._drag_origin
+                left, top, right, bottom = ox, oy, ox + ow, oy + oh
+                if "w" in self._resize_corner:
+                    left = max(0, min(right - 8, ox + dx))
+                if "e" in self._resize_corner:
+                    right = max(left + 8, min(dots_w, ox + ow + dx))
+                if "n" in self._resize_corner:
+                    top = max(0, min(bottom - 8, oy + dy))
+                if "s" in self._resize_corner:
+                    bottom = max(top + 8, min(dots_h, oy + oh + dy))
+                self.blockResized.emit(index, left, top, right - left, bottom - top)
+                event.accept()
+                return
             _, _, width, height = self.blocks[index]
-            x = max(0, min(dots_w-width, self._drag_origin[0]+round(delta.x()/scale)))
-            y = max(0, min(dots_h-height, self._drag_origin[1]+round(delta.y()/scale)))
+            x = max(0, min(dots_w-width, self._drag_origin[0]+dx))
+            y = max(0, min(dots_h-height, self._drag_origin[1]+dy))
             self.blockMoved.emit(index, x, y)
             event.accept()
             return
-        self.setCursor(Qt.CursorShape.OpenHandCursor if self._hit_block(event.position()) >= 0
-                       else Qt.CursorShape.ArrowCursor)
+        corner = self._hit_corner(event.position())
+        if corner is not None:
+            self.setCursor(self._corner_cursor(corner))
+        else:
+            self.setCursor(Qt.CursorShape.OpenHandCursor if self._hit_block(event.position()) >= 0
+                           else Qt.CursorShape.ArrowCursor)
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event):
         self._drag_index = -1
-        self._drag_start = self._drag_origin = None
-        self.setCursor(Qt.CursorShape.OpenHandCursor if self._hit_block(event.position()) >= 0
-                       else Qt.CursorShape.ArrowCursor)
+        self._drag_start = self._drag_origin = self._resize_corner = None
+        corner = self._hit_corner(event.position())
+        if corner is not None:
+            self.setCursor(self._corner_cursor(corner))
+        else:
+            self.setCursor(Qt.CursorShape.OpenHandCursor if self._hit_block(event.position()) >= 0
+                           else Qt.CursorShape.ArrowCursor)
         super().mouseReleaseEvent(event)
 
     def keyPressEvent(self, event):
@@ -326,6 +381,17 @@ class LabelPreview(QWidget):
             painter.drawRoundedRect(badge, 3, 3)
             painter.setPen(Qt.GlobalColor.white)
             painter.drawText(badge, Qt.AlignmentFlag.AlignCenter, str(index+1))
+            if selected:
+                hs = 7.0
+                painter.setBrush(Qt.GlobalColor.white)
+                painter.setPen(QPen(QColor("#087f71"), 1.5))
+                for cx, cy in (
+                    (block_rect.left(), block_rect.top()),
+                    (block_rect.right(), block_rect.top()),
+                    (block_rect.left(), block_rect.bottom()),
+                    (block_rect.right(), block_rect.bottom()),
+                ):
+                    painter.drawRect(QRectF(cx - hs/2, cy - hs/2, hs, hs))
         painter.setPen(QPen(QColor("#94a8b0"), 1))
         y = target.bottom()+29
         painter.drawLine(int(target.left()), int(y), int(target.right()), int(y))
@@ -505,6 +571,7 @@ class MainWindow(QMainWindow):
         self.preview = LabelPreview()
         self.preview.blockSelected.connect(self.select_block)
         self.preview.blockMoved.connect(self.move_text_block)
+        self.preview.blockResized.connect(self.resize_text_block)
         self.preview_scroll = QScrollArea()
         self.preview_scroll.setWidgetResizable(True)
         self.preview_scroll.setFrameShape(QFrame.Shape.NoFrame)
@@ -1101,6 +1168,24 @@ class MainWindow(QMainWindow):
         cw, ch = self._canvas_dots()
         block.x_dots = max(0, min(cw-block.width_dots, x))
         block.y_dots = max(0, min(ch-block.height_dots, y))
+        self._update_geometry_controls()
+        self.render_preview()
+
+    def resize_text_block(self, index, x, y, width, height):
+        if self.busy == "print_raster" or not 0 <= index < len(self.text_blocks):
+            return
+        if self.active_block != index:
+            self.select_block(index)
+        self._sync_active_block()
+        block = self.text_blocks[index]
+        cw, ch = self._canvas_dots()
+        w = max(8, min(cw, width))
+        h = max(8, min(ch, height))
+        nx = max(0, min(cw - w, x))
+        ny = max(0, min(ch - h, y))
+        if (block.x_dots, block.y_dots, block.width_dots, block.height_dots) != (nx, ny, w, h):
+            self._reset_layout_history()
+        block.x_dots, block.y_dots, block.width_dots, block.height_dots = nx, ny, w, h
         self._update_geometry_controls()
         self.render_preview()
 

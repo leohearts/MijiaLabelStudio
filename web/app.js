@@ -418,6 +418,22 @@ function drawCanvas() {
     ctx.fillStyle = "#ffffff";
     ctx.font = "bold 10px sans-serif";
     ctx.fillText(String(idx + 1), bx + 5, by + 11);
+    if (selected) {
+      const hs = 7;
+      ctx.fillStyle = "#ffffff";
+      ctx.strokeStyle = "#087f71";
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([]);
+      for (const [cx, cy] of [
+        [bx, by],
+        [bx + bw, by],
+        [bx, by + bh],
+        [bx + bw, by + bh],
+      ]) {
+        ctx.fillRect(cx - hs / 2, cy - hs / 2, hs, hs);
+        ctx.strokeRect(cx - hs / 2, cy - hs / 2, hs, hs);
+      }
+    }
     ctx.restore();
   });
 
@@ -479,6 +495,35 @@ function clampBlocks() {
   });
 }
 
+function hitCorner(clientX, clientY) {
+  const b = currentBlock();
+  if (!b) return null;
+  const rect = canvas.getBoundingClientRect();
+  const px = clientX - rect.left;
+  const py = clientY - rect.top;
+  const r = getLabelRect();
+  const bx = r.x + b.x_dots * r.scale;
+  const by = r.y + b.y_dots * r.scale;
+  const bw = b.width_dots * r.scale;
+  const bh = b.height_dots * r.scale;
+  const tol = 8;
+  for (const [corner, cx, cy] of [
+    ["nw", bx, by],
+    ["ne", bx + bw, by],
+    ["sw", bx, by + bh],
+    ["se", bx + bw, by + bh],
+  ]) {
+    if (Math.abs(px - cx) <= tol && Math.abs(py - cy) <= tol) {
+      return { idx: state.active_block, corner };
+    }
+  }
+  return null;
+}
+
+function cornerCursor(corner) {
+  return corner === "nw" || corner === "se" ? "nwse-resize" : "nesw-resize";
+}
+
 function hitBlock(clientX, clientY) {
   const rect = canvas.getBoundingClientRect();
   const px = clientX - rect.left;
@@ -498,6 +543,25 @@ function hitBlock(clientX, clientY) {
 }
 
 canvas.addEventListener("pointerdown", (e) => {
+  const cornerHit = hitCorner(e.clientX, e.clientY);
+  if (cornerHit) {
+    e.preventDefault();
+    canvas.focus();
+    canvas.setPointerCapture(e.pointerId);
+    const b = state.text_blocks[cornerHit.idx];
+    dragState = {
+      mode: "resize",
+      idx: cornerHit.idx,
+      corner: cornerHit.corner,
+      startX: e.clientX,
+      startY: e.clientY,
+      origX: b.x_dots,
+      origY: b.y_dots,
+      origW: b.width_dots,
+      origH: b.height_dots,
+    };
+    return;
+  }
   const idx = hitBlock(e.clientX, e.clientY);
   if (idx < 0) return;
   e.preventDefault();
@@ -506,6 +570,7 @@ canvas.addEventListener("pointerdown", (e) => {
   state.active_block = idx;
   const b = currentBlock();
   dragState = {
+    mode: "move",
     idx,
     startX: e.clientX,
     startY: e.clientY,
@@ -518,15 +583,41 @@ canvas.addEventListener("pointerdown", (e) => {
 
 canvas.addEventListener("pointermove", (e) => {
   if (!dragState) {
-    canvas.style.cursor = hitBlock(e.clientX, e.clientY) >= 0 ? "grab" : "default";
+    const cornerHit = hitCorner(e.clientX, e.clientY);
+    if (cornerHit) {
+      canvas.style.cursor = cornerCursor(cornerHit.corner);
+    } else {
+      canvas.style.cursor = hitBlock(e.clientX, e.clientY) >= 0 ? "grab" : "default";
+    }
     return;
   }
-  canvas.style.cursor = "grabbing";
   const r = getLabelRect();
   const b = state.text_blocks[dragState.idx];
   const { w: maxW, h: maxH } = canvasSize();
   const dx = Math.round((e.clientX - dragState.startX) / r.scale);
   const dy = Math.round((e.clientY - dragState.startY) / r.scale);
+  if (dragState.mode === "resize") {
+    canvas.style.cursor = cornerCursor(dragState.corner);
+    let left = dragState.origX;
+    let top = dragState.origY;
+    let right = dragState.origX + dragState.origW;
+    let bottom = dragState.origY + dragState.origH;
+    if (dragState.corner.includes("w")) left = Math.max(0, Math.min(right - 8, dragState.origX + dx));
+    if (dragState.corner.includes("e")) right = Math.max(left + 8, Math.min(maxW, dragState.origX + dragState.origW + dx));
+    if (dragState.corner.includes("n")) top = Math.max(0, Math.min(bottom - 8, dragState.origY + dy));
+    if (dragState.corner.includes("s")) bottom = Math.max(top + 8, Math.min(maxH, dragState.origY + dragState.origH + dy));
+    b.x_dots = left;
+    b.y_dots = top;
+    b.width_dots = right - left;
+    b.height_dots = bottom - top;
+    $("blockX").value = b.x_dots;
+    $("blockY").value = b.y_dots;
+    $("blockW").value = b.width_dots;
+    $("blockH").value = b.height_dots;
+    scheduleRender(true);
+    return;
+  }
+  canvas.style.cursor = "grabbing";
   b.x_dots = Math.max(0, Math.min(maxW - b.width_dots, dragState.origX + dx));
   b.y_dots = Math.max(0, Math.min(maxH - b.height_dots, dragState.origY + dy));
   $("blockX").value = b.x_dots;
