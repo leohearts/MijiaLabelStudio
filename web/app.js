@@ -561,6 +561,29 @@ async function connectBleDevice(device) {
 // --- UI Event Wiring ---
 
 function bindEvents() {
+  document.querySelectorAll('input[type="number"]').forEach((input) => {
+    input.addEventListener(
+      "wheel",
+      (e) => {
+        if (input.disabled || input.readOnly || e.deltaY === 0) return;
+        e.preventDefault();
+        const step = parseFloat(input.step) || 1;
+        const mult = e.shiftKey ? 5 : 1;
+        const dir = e.deltaY < 0 ? 1 : -1;
+        const current = parseFloat(input.value);
+        let next = (Number.isNaN(current) ? 0 : current) + dir * step * mult;
+        if (input.min !== "") next = Math.max(parseFloat(input.min), next);
+        if (input.max !== "") next = Math.min(parseFloat(input.max), next);
+        if (Number.isInteger(step)) next = Math.round(next);
+        if (String(next) !== input.value) {
+          input.value = String(next);
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+        }
+      },
+      { passive: false }
+    );
+  });
+
   document.querySelectorAll(".tab-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
       state.mode = btn.dataset.mode;
